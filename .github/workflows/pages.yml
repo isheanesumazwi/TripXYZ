@@ -26,12 +26,21 @@ jobs:
         with:
           node-version: 20
 
-      - name: Download live fuel prices
-        continue-on-error: true
-        env:
-          FUEL_FINDER_CLIENT_ID: ${{ secrets.FUEL_FINDER_CLIENT_ID }}
-          FUEL_FINDER_CLIENT_SECRET: ${{ secrets.FUEL_FINDER_CLIENT_SECRET }}
-        run: node scripts/update-prices.js public/data/stations.json
+      # Fuel Finder refuses requests from GitHub's servers, so prices are downloaded on a
+      # Mac (scripts/publish-prices.sh) and pushed to the `prices` branch.
+      - name: Use the latest fuel prices from the prices branch
+        run: |
+          if git fetch --quiet --depth=1 origin prices; then
+            git show FETCH_HEAD:stations.json > public/data/stations.json
+          else
+            echo "::warning::No prices branch found. Publishing the committed price snapshot."
+          fi
+          node -e '
+            const d = require("./public/data/stations.json");
+            const hours = (Date.now() - Date.parse(d.updatedAt)) / 36e5;
+            console.log(`Prices from ${d.updatedAt}: ${d.stations.length} stations, ${hours.toFixed(1)} h old`);
+            if (hours > 3) console.log(`::warning::Fuel prices are ${Math.round(hours)} hours old. Check the price schedule on the Mac.`);
+          '
 
       - name: Restore Open Charge Map cache
         uses: actions/cache@v4
