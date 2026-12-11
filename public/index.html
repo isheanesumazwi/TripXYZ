@@ -101,6 +101,25 @@
             </label>
           </div>
 
+          <div class="tank">
+            <label class="stat-input">
+              <span class="lbl" id="tankLabel">Tank size</span>
+              <span class="val"><input id="tankSize" type="number" inputmode="decimal" step="1" min="5" max="200" /><em id="tankUnit">litres</em></span>
+            </label>
+            <div class="tank-level">
+              <span class="lbl"><span id="levelLabel">In the tank now</span> <span class="opt">optional</span></span>
+              <div class="segmented five" id="tankLevel" role="radiogroup" aria-labelledby="levelLabel">
+                <button type="button" role="radio" aria-checked="true" data-value="" aria-label="Not set">—</button>
+                <button type="button" role="radio" aria-checked="false" data-value="0.25" aria-label="A quarter">¼</button>
+                <button type="button" role="radio" aria-checked="false" data-value="0.5" aria-label="Half">½</button>
+                <button type="button" role="radio" aria-checked="false" data-value="0.75" aria-label="Three quarters">¾</button>
+                <button type="button" role="radio" aria-checked="false" data-value="1">Full</button>
+                <span class="seg-thumb"></span>
+              </div>
+            </div>
+          </div>
+          <p id="tankHint" class="hint">Set how full it is to see where you'll need to fill up on the way.</p>
+
           <p id="priceHint" class="hint price-hint" aria-live="polite"></p>
           <div id="priceStats" class="price-stats hidden" aria-label="Use a price from your route"></div>
 
@@ -183,7 +202,27 @@
             <div class="tile"><span class="t-lbl">Drive time</span><span class="t-val" id="resTime">—</span><span class="t-sub">without stops</span></div>
           </div>
           <ul class="legs hidden" id="resLegs"></ul>
+          <div class="fuel-plan hidden" id="fuelPlan" aria-live="polite"></div>
+          <div class="charges hidden" id="charges"></div>
+          <div class="result-actions hidden" id="resultActions">
+            <button type="button" class="btn btn-secondary" id="shareBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Share trip</button>
+            <button type="button" class="btn btn-secondary" id="saveBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Save trip</button>
+          </div>
+          <form class="save-form hidden" id="saveForm" autocomplete="off">
+            <label class="save-name"><span class="lbl">Name</span><input id="saveName" maxlength="40" placeholder="e.g. Commute" /></label>
+            <div class="save-times"><span class="lbl">Times a week</span>
+              <div class="stepper"><button type="button" data-times="-1" aria-label="Fewer times">−</button><output id="saveTimes">5</output><button type="button" data-times="1" aria-label="More times">+</button></div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save</button>
+          </form>
           <p class="fineprint">Estimates use the fastest driving route. Real costs vary with traffic, speed, load and weather.</p>
+        </div>
+
+        <div class="card saved-card hidden" id="savedCard">
+          <h3>Your regular trips</h3>
+          <p class="stops-sub" id="savedSub"></p>
+          <ul class="saved" id="savedList"></ul>
+          <p class="saved-total" id="savedTotal"></p>
         </div>
 
         <div class="card stops-card hidden" id="stopsCard">
@@ -215,6 +254,7 @@
           </div>
           <p class="data-notice hidden" id="dataNotice" role="status"></p>
           <div class="highlights" id="highlights"></div>
+          <p class="detour-help" id="valueHelp"></p>
           <div class="stops-tools">
             <label class="chip-toggle fuel-only"><input type="checkbox" id="tescoOnly" /><span>Tesco only</span></label>
             <div class="speed-filter ev-only" id="speedFilter" role="group" aria-label="Charger speed"></div>
@@ -235,14 +275,17 @@
     <button type="button" class="btn btn-primary feedback-trigger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/></svg><span>Suggest improvements</span></button>
   </section>
 
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
   <footer class="foot">Routing © OpenStreetMap contributors · OSRM · Photon. Vehicle data from DVSA and DVLA. Fuel prices from the UK Government Fuel Finder scheme. © Isheanesu Mazwi
     <!-- Version shown to visitors. Change it with each major update. -->
-    <div class="version">Version 1.2.1</div>
+    <div class="version">Version 1.3.0</div>
   </footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="config.js"></script>
   <script src="geo.js"></script>
+  <script src="charges.js"></script>
   <script src="map.js"></script>
   <script src="app.js"></script>
 </body>

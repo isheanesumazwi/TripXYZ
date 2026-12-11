@@ -13,6 +13,11 @@ TripXYZ works out how far a UK car journey is and what the fuel will cost, using
 - **Trip cost.** Pick a start and destination, one way or return. TripXYZ shows the total distance in miles, the drive time, the fuel used and the cost. It can also split the cost between passengers, and then shows the cost each as the headline figure.
 - **Multiple stops.** Tap **+ Add stop** to plan A → B → C and beyond, up to 10 stops. Stops can be moved up or removed, and each leg's distance and time is listed. A return trip drives back from the last stop to the start.
 - **Live prices on the route.** Every station within your chosen detour of the route is shown on the map. The price per litre defaults to the cheapest station on the route. You can tap the lowest, median or highest price on the route, pick any station, or type your own price, and your choice is kept when you recalculate. Filter stations to near the start, on the way or near your destination, since many people fill up before setting off. A station's price time is when it last changed, so prices unchanged for over a week are labelled, and those unchanged for over a month are greyed out and left out of the cheapest pick. If the price file itself is more than 3 hours old, a notice says when prices were last downloaded.
+- **Is the detour worth it?** On a trip, each station shows how much you'd save, or lose, compared with the cheapest station right on your route, for the amount you'd put in, after the fuel used to drive there and back. When a pricier station closer to the road works out better, it is shown as the best value.
+- **Where to fill up.** Set your tank size and how full it is now, and TripXYZ shows where on the trip you'll run low, marks it on the map, and suggests the cheapest station within your detour in the 50 miles before then. Long trips get more than one stop. Electric cars use the battery size, charge level and rapid chargers.
+- **Road charges.** Tolls (Dartford Crossing, M6 Toll, Mersey Gateway, Mersey Tunnels, Humber Bridge, Tyne Tunnel), London's Congestion Charge and ULEZ, and the Birmingham and Bristol clean air zones are found on the route and can be added to the trip cost. Charges that depend on the car's age are only added when the registration shows it misses the standard. Scotland's low emission zones are flagged as a warning.
+- **Share a trip.** Send the route, cost and split to the people you're travelling with. The link opens the same trip with the same figures.
+- **Regular trips.** Save a commute or school run with how many times a week you make it, and see the weekly, monthly and yearly cost. Costs use today's typical price, so they follow fuel prices. Saved on your device only.
 - **Fuel prices in an area.** Search a place or use your location, choose a radius, and see every nearby station sorted by price.
 - **EV charging.** Choose Electric on a trip, or EV charging in the area search, to see public charge points with their power, connectors and price per kWh. Filter by slow, fast, rapid or ultra-rapid, and use any charger's price for the trip.
 - **Station details and directions.** Tap any station for its address, postcode and every fuel price, then open driving directions in Apple Maps or Google Maps.
@@ -48,6 +53,9 @@ The website is a static page, so it runs free on GitHub Pages. Everything that n
 
 - **MPG from a registration** is estimated from the official CO₂ figure when a DVLA key is set, with a 10% real-world correction. Otherwise it is estimated from engine size, fuel type and age.
 - **Mileage** only adjusts an estimated economy. It has no effect up to 20,000 miles. After that, economy drops about 1% per 10,000 miles, up to 15%. Electric cars get half that. The economy field always shows the figure actually used.
+- **Detour savings** compare each station's price with the cheapest station within 0.3 mi of the route (or the typical price if there isn't one), for the fill you'd need there (three quarters of the tank if you haven't set a level), and subtract the fuel used to drive the detour.
+- **Running low** means 15% of the tank left (20% for an EV). After each suggested stop the tank is full (80% for an EV).
+- **Road charges** are a car's prices, checked in December 2026. Zone outlines are simplified, so a route only counts when it goes clearly inside a zone. Always check the official page, linked from each charge, before you travel.
 - **Detour** is the straight-line distance from a station to the route. The time shown is a rough guide: the distance there and back, plus a third for roads, at 22 mph.
 
 These are estimates. Real fuel use depends on traffic, speed, load and weather.
@@ -119,6 +127,7 @@ public/            Static website (deployed to GitHub Pages)
   styles.css
   app.js           UI, routing, cost calculation
   geo.js           Station data format and spatial search (shared with Node)
+  charges.js       Tolls, congestion and clean air zones on a route (shared with Node)
   map.js           Map layer: Google Maps, with OpenStreetMap as the fallback
   config.js        Optional address of a hosted API server
   data/            Published fuel prices

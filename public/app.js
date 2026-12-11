@@ -46,6 +46,13 @@
     chargers: { loaded: false, updatedAt: null, index: null, count: 0 },
     routeChargers: [],
     speeds: new Set(saved.speeds || ['slow', 'fast', 'rapid', 'ultra']),
+    // Tank (litres) or battery (kWh) size per fuel, and how full it is now (a fraction, or null).
+    tank: { petrol: 50, diesel: 55, electric: 60, ...(saved.tank || {}) },
+    level: null,
+    // Year and fuel from the registration lookup, used to judge ULEZ and clean air zone charges.
+    vehicle: saved.vehicle || null,
+    charges: [],
+    chargeChoice: {},
   };
   // A price picked from a station or the route figures belongs to that trip, so only a
   // price the user typed is kept between visits.
@@ -53,7 +60,7 @@
   const persist = () => localStorage.setItem('tripxyz', JSON.stringify({
     trip: state.trip, fuel: state.fuel, fuels: state.fuels, mileage: state.mileage,
     nearFuel: state.nearFuel, radius: state.radius, detour: state.detour, showPrices: state.showPrices,
-    speeds: [...state.speeds],
+    speeds: [...state.speeds], tank: state.tank, vehicle: state.vehicle,
   }));
 
   // ---------------------------------------------------------------- helpers
@@ -96,13 +103,18 @@
     },
     async route(points) {
       const coords = points.map((p) => `${p.lon},${p.lat}`).join(';');
-      const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
+      const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`;
       const data = await getJson(url).catch(() => { throw new Error('Routing service is unavailable right now.'); });
       if (data.code !== 'Ok' || !data.routes?.length) throw new Error('No driving route found between those places.');
       const best = data.routes[0];
       return {
         meters: best.distance, seconds: best.duration, geometry: best.geometry,
         legs: best.legs.map((l) => ({ meters: l.distance, seconds: l.duration })),
+        // Road names and numbers in driving order, to spot toll bridges, tunnels and roads.
+        steps: best.legs.flatMap((l) => (l.steps || []).map((st) => ({
+          name: st.name || '', ref: st.ref || '',
+          toll: (st.intersections || []).some((x) => (x.classes || []).includes('toll')),
+        }))),
       };
     },
     vehicle: (reg) => getJson(`${CONFIG.apiBase}api/vehicle?reg=${encodeURIComponent(reg)}`),
@@ -126,14 +138,14 @@
     return { set };
   }
 
-  segmented($('#tripType'), state.trip, (v) => {
+  const tripSeg = segmented($('#tripType'), state.trip, (v) => {
     state.trip = v; persist();
     if (state.route) tripForm.requestSubmit(); else render();
   });
   const fuelSeg = segmented($('#fuelType'), state.fuel, (v) => {
     state.fuel = v; persist(); syncFuelInputs(); renderMileageHint();
     if (v === 'electric') loadChargers();
-    if (state.route) { autoPriceIfFree(); refreshStations(); }
+    if (state.route) { updateCharges(); autoPriceIfFree(); refreshStations(); }
     render();
   });
   segmented($('#detour'), state.detour, (v) => {
@@ -183,7 +195,26 @@
   });
 
   // ---------------------------------------------------------------- fuel inputs
-  const effInput = $('#efficiency'), priceInput = $('#price');
+  const effInput = $('#efficiency'), priceInput = $('#price'), tankInput = $('#tankSize');
+  function syncTank() {
+    const ev = state.fuel === 'electric';
+    $('#tankLabel').textContent = ev ? 'Battery size' : 'Tank size';
+    $('#tankUnit').textContent = ev ? 'kWh' : 'litres';
+    $('#levelLabel').textContent = ev ? 'Charge now' : 'In the tank now';
+    tankInput.value = state.tank[state.fuel];
+  }
+  tankInput.addEventListener('input', () => {
+    const t = parseFloat(tankInput.value);
+    if (t >= 5 && t <= 200) { state.tank[state.fuel] = t; persist(); planChanged(); }
+  });
+  segmented($('#tankLevel'), '', (v) => { state.level = v ? Number(v) : null; planChanged(); });
+  // The tank level and size change the fuel plan, the fill-up amounts and the map pin.
+  function planChanged() {
+    $('#tankHint').classList.toggle('hidden', state.level != null);
+    if (!state.route) return;
+    renderStops(); render();
+    if (map) drawStations();
+  }
   function syncFuelInputs() {
     const f = state.fuels[state.fuel], ev = state.fuel === 'electric';
     $('#effLabel').textContent = ev ? 'Efficiency' : 'Fuel economy';
@@ -192,6 +223,7 @@
     effInput.step = '0.1';
     effInput.value = effectiveEfficiency();
     priceInput.value = f.price;
+    syncTank();
   }
   // Typing an economy figure replaces the estimate, so no mileage adjustment applies to it.
   effInput.addEventListener('input', () => {
@@ -210,7 +242,7 @@
   syncFuelInputs();
   renderMileageHint();
 
-  $$('.stepper button').forEach((b) => b.addEventListener('click', () => {
+  $$('.people .stepper button').forEach((b) => b.addEventListener('click', () => {
     state.people = Math.min(9, Math.max(1, state.people + Number(b.dataset.step)));
     $('#people').textContent = state.people;
     render();
@@ -240,8 +272,9 @@
       const estimate = kind === 'electric' ? v.efficiency.milesPerKwh : v.efficiency.mpg;
       Object.assign(state.fuels[kind], { base: estimate, efficiency: estimate, estimated: true });
       if (v.mileage) state.mileage = v.mileage;
+      state.vehicle = { year: Number(v.year) || null, fuel: kind };
       fuelSeg.set(kind, false); syncFuelInputs(); persist();
-      if (state.route) { autoPriceIfFree(); refreshStations(); }
+      if (state.route) { updateCharges(); autoPriceIfFree(); refreshStations(); }
 
       const title = [v.year, v.make, v.model].filter(Boolean).join(' ');
       const meta = [v.colour, v.fuelType && v.fuelType.toLowerCase(), v.engineCapacity && `${v.engineCapacity} cc`].filter(Boolean).join(' · ');
@@ -418,11 +451,13 @@
         loaded: true, updatedAt: data.updatedAt, count: stations.length,
         index: TripGeo.createIndex(stations), averages: TripGeo.medians(stations),
       };
+      if (state.route) state.routeStations = state.prices.index.alongRoute(state.route.geometry.coordinates, ROUTE_SEARCH_MILES);
       applyLiveDefaults();
     } catch {
       state.prices.loaded = false;
     }
     refreshStations();
+    if (state.route) { if (GRADES[state.fuel] && !userPrice()) applyAutoPrice(); render(); }
   }
 
   // The charger file is large, so it is only downloaded once someone looks for EV charging.
@@ -530,6 +565,107 @@
   // Straight-line distance off the route, as a rough extra driving time there and back:
   // roads add about a third to the distance, at about 22 mph on local roads.
   const detourMinutes = (off) => Math.max(1, Math.round((off * 2 * 1.3) / 22 * 60));
+  const detourMiles = (off) => off * 2 * 1.3;
+
+  // Litres (or kWh) used per mile at the economy in use.
+  const unitsPerMile = (fuel = state.fuel) => (fuel === 'electric' ? 1 : LITRES_PER_GALLON) / effectiveEfficiency(fuel);
+  const tankSize = () => Number(state.tank[state.fuel]) || DEFAULT_TANK[state.fuel];
+  const DEFAULT_TANK = { petrol: 50, diesel: 55, electric: 60 };
+
+  // ---------------------------------------------------------------- fuel plan
+  // From how full the tank is, work out where it gets low (15% left, or 20% charge for an
+  // EV) and pick a station before then: the cheapest within the last 50 miles before it,
+  // within the max detour. After each stop the tank is full (an EV charges to 80%), so long
+  // trips can need more than one stop.
+  const PLAN_WINDOW = 50;
+  function fuelPlan() {
+    const r = state.route;
+    if (!r || state.level == null || state.mode !== 'trip') return null;
+    const ev = state.fuel === 'electric', tank = tankSize(), per = unitsPerMile();
+    if (!(tank > 0) || !(per > 0)) return null;
+    const total = r.meters / METERS_PER_MILE;
+    const reserve = tank * (ev ? 0.2 : 0.15), fillTo = ev ? tank * 0.8 : tank;
+    const pool = ev
+      ? state.routeChargers.filter((s) => s.off <= state.detour && (s.speed === 'rapid' || s.speed === 'ultra') && !/tesla[- ]only/i.test(s.operator || ''))
+      : state.routeStations.filter((s) => s.off <= state.detour && priceAt(s)?.p != null);
+    const loaded = ev ? state.chargers.loaded : state.prices.loaded;
+
+    let fuel = tank * state.level, pos = 0, firstLow = null;
+    const stops = [];
+    for (let k = 0; k < 8; k++) {
+      const low = pos + (fuel - reserve) / per;
+      if (low >= total) return { ev, tank, total, stops, firstLow, arrive: fuel - (total - pos) * per, per, loaded };
+      if (firstLow == null) firstLow = Math.max(0, low);
+      const from = Math.max(pos + (stops.length ? 1 : 0), low - PLAN_WINDOW), to = Math.max(low, pos + 10);
+      const window = pool.filter((s) => s.along > from && s.along <= to);
+      // Prefer the cheapest in the window. Failing that, the last station before reserve.
+      let pick = ev
+        ? cheapest(window.filter((s) => s.price > 0)) || window.reduce((b, s) => (!b || s.along > b.along ? s : b), null)
+        : cheapest(window);
+      if (!pick) {
+        const empty = pos + fuel / per;
+        pick = pool.filter((s) => s.along > pos && s.along <= empty).reduce((b, s) => (!b || s.along > b.along ? s : b), null);
+      }
+      if (!pick) return { ev, tank, total, stops, firstLow, missing: Math.max(pos, low), per, loaded };
+      const at = fuel - (pick.along - pos) * per;
+      stops.push({ s: pick, at: pick.along, left: at, fill: Math.max(0, fillTo - at) });
+      fuel = fillTo; pos = pick.along;
+    }
+    return { ev, tank, total, stops, firstLow, per, loaded };
+  }
+  const plannedIds = () => new Set((fuelPlan()?.stops || []).map((x) => x.s.id));
+
+  // The point on the route a given number of miles from the start, for the map pin.
+  function pointAtMile(coords, mile) {
+    let along = 0;
+    for (let k = 1; k < coords.length; k++) {
+      const [plon, plat] = coords[k - 1], [lon, lat] = coords[k];
+      const seg = TripGeo.miles(plat, plon, lat, lon);
+      if (along + seg >= mile) { const f = seg ? (mile - along) / seg : 0; return { lat: plat + (lat - plat) * f, lon: plon + (lon - plon) * f }; }
+      along += seg;
+    }
+    const [lon, lat] = coords[coords.length - 1];
+    return { lat, lon };
+  }
+
+  // ---------------------------------------------------------------- is the detour worth it?
+  // Compare each station with the cheapest one right on the route (within 0.3 mi), for the
+  // amount you'd put in there, less the fuel used driving the detour there and back.
+  // Without a tank level, assume a typical fill of three quarters of the tank.
+  const ON_ROUTE = 0.3;
+  function fillAt(s) {
+    const tank = tankSize();
+    if (state.level == null || s.along == null) return { units: tank * 0.75, assumed: true };
+    const left = tank * state.level - s.along * unitsPerMile();
+    return { units: left <= 0 ? tank : Math.min(tank, tank - left), assumed: false };
+  }
+  function valueBasis(list) {
+    if (state.mode !== 'trip' || !state.route || isEV()) return null;
+    const pool = freshFirst(priced(list));
+    if (pool.length < 2) return null;
+    const ref = cheapest(pool.filter((s) => s.off <= ON_ROUTE));
+    let price = ref ? priceAt(ref).p : null;
+    if (!ref) {
+      const v = pool.map((s) => priceAt(s).p).sort((a, b) => a - b);
+      price = v[Math.floor(v.length / 2)];
+    }
+    const per = unitsPerMile();
+    // Pounds better off than filling at the reference price (negative means worse off).
+    const net = (s) => {
+      const p = priceAt(s).p, { units } = fillAt(s);
+      return ((price - p) * units - detourMiles(s.off) * per * p) / 100;
+    };
+    const best = pool.reduce((b, s) => (!b || net(s) > net(b) ? s : b), null);
+    return { ref, price, net, best };
+  }
+  function valueText(s, basis) {
+    if (!basis || isStale(s)) return '';
+    if (s === basis.ref) return '<span class="s-value">Cheapest right on your route</span>';
+    const n = basis.net(s);
+    if (n >= 0.25) return `<span class="s-value good">Saves ${gbp(n)}${s.off > ON_ROUTE ? ' after the detour' : ''}</span>`;
+    if (n <= -0.25) return `<span class="s-value bad">${gbp(-n)} worse${s.off > ON_ROUTE ? ' after the detour' : ''}</span>`;
+    return '<span class="s-value">About the same</span>';
+  }
 
   // Until the user chooses a price, use the cheapest station in range.
   const userPrice = () => Boolean(state.fuels[state.fuel].userPrice);
@@ -710,6 +846,8 @@
     stationMarkers.clear();
   }
 
+  let drawnLow = null;
+  const lowKey = (plan) => (plan?.firstLow != null ? plan.firstLow.toFixed(1) : null);
   function drawRoute() {
     if (!map || !state.route) return;
     const { geometry, points } = state.route;
@@ -718,6 +856,16 @@
       lat: p.lat, lon: p.lon, size: 28, zIndex: 2000 + i, title: p.label,
       html: `<div class="stop-pin ${i === 0 ? 'first' : ''} ${i === points.length - 1 ? 'last' : ''}">${letter(i)}</div>`,
     }));
+    const plan = fuelPlan();
+    drawnLow = lowKey(plan);
+    if (plan?.firstLow != null) {
+      const p = pointAtMile(state.route.geometry.coordinates, plan.firstLow);
+      endpointMarkers.push(map.addMarker({
+        lat: p.lat, lon: p.lon, size: 26, zIndex: 1900,
+        title: plan.ev ? 'Charge gets low around here' : 'Fuel gets low around here',
+        html: `<div class="low-pin">${plan.ev ? '⚡' : '⛽'}</div>`,
+      }));
+    }
     return routeLayer.bounds;
   }
 
@@ -729,9 +877,9 @@
     return nearCircle.bounds;
   }
 
-  function stationHtml(s, best, label) {
+  function stationHtml(s, best, label, planned) {
     const ev = s.kind === 'charger';
-    const cls = ev ? `ev ${s.speed} ${best ? 'best' : ''}` : `${s.tesco ? 'tesco' : ''} ${best ? 'best' : ''} ${isStale(s) ? 'stale' : ''}`;
+    const cls = (ev ? `ev ${s.speed} ${best ? 'best' : ''}` : `${s.tesco ? 'tesco' : ''} ${best ? 'best' : ''} ${isStale(s) ? 'stale' : ''}`) + (planned ? ' plan' : '');
     const text = ev ? `⚡${s.maxKw ?? '?'}kW` : fmt(priceAt(s).p, 1);
     return label ? `<div class="st-pill ${cls}">${text}</div>` : `<div class="st-dot ${cls}"></div>`;
   }
@@ -790,6 +938,7 @@
       ${s.postcode ? `<div class="pp-postcode">${escapeHtml(s.postcode)}</div>` : ''}
       <div class="pp-prices">${rows}</div>
       <div class="pp-meta">${whereText(s)}${updated ? ` · <span class="${isOld(s) ? 'age' : ''}">price last changed ${updated}</span>` : ''}</div>
+      ${valueText(s, valueBasis(visibleStations())).replace('s-value', 'pp-value s-value')}
       <div class="pp-actions">
         <a class="pp-btn pp-dir" href="${directionsUrl(s)}" target="_blank" rel="noopener">Directions</a>
         <button class="pp-btn" data-id="${escapeHtml(s.id)}">${state.mode === 'near' ? 'Use price' : 'Use this price'}</button>
@@ -805,6 +954,7 @@
 
     const ev = isEV();
     const best = ev ? fastest(list) : cheapest(list);
+    const planned = plannedIds();
     // Fuel: cheapest first. Chargers: fastest first.
     const byPrice = [...list].sort(ev ? (a, b) => (b.maxKw || 0) - (a.maxKw || 0) : (a, b) => isStale(a) - isStale(b) || priceAt(a).p - priceAt(b).p);
     let labelled = null;
@@ -814,11 +964,11 @@
       if (tesco) labelled.add(tesco);
     }
     [...byPrice].reverse().forEach((s) => {
-      const isBest = s === best;
-      const label = !labelled || labelled.has(s);
+      const isBest = s === best, isPlan = planned.has(s.id);
+      const label = !labelled || labelled.has(s) || isPlan;
       const marker = map.addMarker({
-        lat: s.lat, lon: s.lon, html: stationHtml(s, isBest, label),
-        zIndex: isBest ? 1500 : label ? 800 : s.tesco ? 500 : 0,
+        lat: s.lat, lon: s.lon, html: stationHtml(s, isBest, label, isPlan),
+        zIndex: isPlan ? 1600 : isBest ? 1500 : label ? 800 : s.tesco ? 500 : 0,
         popup: () => popupHtml(s),
       });
       stationMarkers.set(s.id, marker);
@@ -853,13 +1003,14 @@
     if (window.innerWidth <= 960) $('.map-card').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
-  function highlight(label, s, cls = '', value) {
+  function highlight(label, s, cls = '', value, extra = '') {
     if (!s) return `<div class="hl empty"><div class="hl-lbl">${label}</div><div class="hl-meta">None in range</div></div>`;
     return `<button type="button" class="hl ${cls}" data-id="${escapeHtml(s.id)}">
       <div class="hl-lbl">${label}</div>
       <div class="hl-price">${value ?? `${fmt(priceAt(s).p, 1)}p`}</div>
       <div class="hl-name">${escapeHtml(s.name)}</div>
       <div class="hl-meta">${whereText(s, true)}</div>
+      ${extra}
     </button>`;
   }
 
@@ -882,9 +1033,17 @@
     const grade = GRADE_NAMES[GRADES[curFuel()][0]];
     $('#stopsSub').textContent = `${all.length} stations selling ${grade} · ${tescoCount} Tesco${staleCount ? ` · ${staleCount} unchanged for over a month` : ''} · prices downloaded ${ago(state.prices.updatedAt)}`;
     const bestLabel = near ? '★ Cheapest nearby' : `★ Cheapest ${WHERE_LABEL[state.where]}`;
+    // On a trip, the cheapest pump is not always the best deal once the detour is counted.
+    const basis = valueBasis(all);
+    const value = basis && basis.best !== best && basis.net(basis.best) > basis.net(best) + 0.1 ? basis.best : null;
+    const extra = (s) => (basis && s ? valueText(s, basis) : '');
     $('#highlights').innerHTML = all.length
-      ? highlight(bestLabel, best, 'best') + highlight('<span class="tag tesco">TESCO</span> Cheapest Tesco', tesco)
+      ? (value ? highlight('★ Best value after the detour', value, 'best', null, extra(value)) : '') +
+        highlight(value ? `Cheapest ${WHERE_LABEL[state.where]}` : bestLabel, best, value ? '' : 'best', null, extra(best)) +
+        highlight('<span class="tag tesco">TESCO</span> Cheapest Tesco', tesco, '', null, extra(tesco))
       : '';
+    $('#highlights').classList.toggle('three', Boolean(value));
+    renderValueHelp(basis);
 
     const order = (s) => (near ? s.off : s.along);
     const list = (state.tescoOnly ? all.filter((s) => s.tesco) : all)
@@ -897,10 +1056,23 @@
         <span class="s-name">${escapeHtml(s.name)}${tag}</span>
         <span class="s-price">${fmt(pr.p, 1)}p<small>${pr.grade}${age ? ` · <span class="age">${age}</span>` : ''}</small></span>
         <span class="s-meta">${whereText(s, true)} · ${escapeHtml([s.postcode, s.address].filter(Boolean).join(' · '))}</span>
+        ${valueText(s, basis)}
       </li>`;
     }).join('') : `<li class="none">${near ? 'No stations match. Try a bigger radius.' : `No stations ${WHERE_LABEL[state.where]} match. Try a wider detour${state.where !== 'all' ? ' or another part of the trip' : ''}.`}</li>`;
   }
+  function renderValueHelp(basis) {
+    const el = $('#valueHelp');
+    if (!basis) { el.textContent = ''; return; }
+    const fill = state.level == null
+      ? `a ${fmt(tankSize() * 0.75, 0)} L fill (three quarters of a ${fmt(tankSize(), 0)} L tank; set how full it is above to be exact)`
+      : 'the fill you\'d need at each station, from your tank level';
+    const vs = basis.ref ? `the cheapest station right on your route (${escapeHtml(basis.ref.name)}, ${fmt(basis.price, 1)}p)` : `the typical price on the route (${fmt(basis.price, 1)}p)`;
+    el.innerHTML = `Savings compare ${fill} with ${vs}, after the fuel used to drive the detour there and back.`;
+  }
+
   function renderChargers(near) {
+    $('#valueHelp').textContent = '';
+    $('#highlights').classList.remove('three');
     $('#stopsTitle').textContent = near ? `EV chargers near ${state.near.place.label}` : 'EV chargers on your route';
     showTripTools(near);
     $('#stopsNote').textContent = 'Charge points from GRIDSERVE and Open Charge Map. GRIDSERVE prices include VAT; other prices are as listed by the operator. Detour is straight-line distance from the route.';
@@ -965,6 +1137,7 @@
     $('#tripForm').classList.toggle('hidden', mode !== 'trip');
     $('#nearForm').classList.toggle('hidden', mode !== 'near');
     $('#resultCard').classList.toggle('hidden', mode !== 'trip');
+    renderSaved();
     if (map) { map.resize(); redrawMap(true); }
     renderStops(); renderPriceHint(); renderDataNotice();
   }
@@ -1030,6 +1203,9 @@
       const roundTrip = state.trip === 'return';
       const r = await services.route(roundTrip ? [...points, points[0]] : points);
       state.route = { ...r, points, roundTrip };
+      state.chargeChoice = pendingChargeChoice || {};
+      pendingChargeChoice = null;
+      updateCharges();
       state.routeStations = state.prices.index ? state.prices.index.alongRoute(r.geometry.coordinates, ROUTE_SEARCH_MILES) : [];
       state.routeChargers = state.chargers.index ? state.chargers.index.alongRoute(r.geometry.coordinates, ROUTE_SEARCH_MILES) : [];
       if (GRADES[state.fuel] && !userPrice()) applyAutoPrice();
@@ -1068,7 +1244,9 @@
     const efficiency = effectiveEfficiency();
     const ev = state.fuel === 'electric';
     const units = ev ? miles / efficiency : (miles / efficiency) * LITRES_PER_GALLON;
-    const cost = (units * price) / 100;
+    const fuelCost = (units * price) / 100;
+    const extra = chargesTotal();
+    const cost = fuelCost + extra;
 
     const card = $('#resultCard');
     card.classList.add('has');
@@ -1077,13 +1255,15 @@
     // With passengers, the cost each is what people want to know, so it becomes the headline.
     const split = state.people > 1;
     animateCost($('#resCost'), split ? cost / state.people : cost);
+    const what = extra ? 'trip cost' : 'fuel cost';
     $('#resTripLabel').textContent = split
-      ? `Fuel cost each, split ${state.people} ways${r.roundTrip ? ', there and back' : ''}`
-      : r.roundTrip ? 'Estimated fuel cost, there and back' : 'Estimated fuel cost';
+      ? `${extra ? 'Trip' : 'Fuel'} cost each, split ${state.people} ways${r.roundTrip ? ', there and back' : ''}`
+      : `Estimated ${what}${r.roundTrip ? ', there and back' : ''}`;
     $('#resBadge').textContent = r.points.length > 2
       ? `${r.points.length} stops${r.roundTrip ? ' · return' : ''}`
       : r.roundTrip ? 'Return trip' : 'One way';
-    $('#resPerPerson').innerHTML = split ? `<b>${gbp(cost)}</b> in total` : '&nbsp;';
+    const parts = extra ? `${gbp(fuelCost)} ${ev ? 'charging' : 'fuel'} + ${gbp(extra)} road charges` : '';
+    $('#resPerPerson').innerHTML = split ? `<b>${gbp(cost)}</b> in total${parts ? ` · ${parts}` : ''}` : parts || '&nbsp;';
     $('#resDist').textContent = `${fmt(miles, miles < 100 ? 1 : 0)} mi`;
     const miText = (m) => `${fmt(m, m < 100 ? 1 : 0)} mi`;
     $('#resDistSub').textContent = r.roundTrip && r.points.length === 2
@@ -1101,9 +1281,271 @@
     $('#resFuelLbl').textContent = ev ? 'Energy used' : 'Fuel used';
     $('#resFuel').textContent = ev ? `${fmt(units, 1)} kWh` : `${fmt(units, 1)} L`;
     $('#resFuelSub').textContent = `at ${fmt(efficiency, 1)} ${effUnit()} · ${fmt(price, 1)}p`;
-    $('#resPerMile').textContent = `${fmt((cost / miles) * 100, 1)}p`;
-    $('#resPerMileSub').innerHTML = split ? `${fmt((cost / miles) * 100 / state.people, 1)}p each` : '&nbsp;';
+    $('#resPerMile').textContent = `${fmt((fuelCost / miles) * 100, 1)}p`;
+    $('#resPerMileSub').innerHTML = split ? `${fmt((fuelCost / miles) * 100 / state.people, 1)}p each${extra ? ', fuel only' : ''}` : extra ? 'fuel only' : '&nbsp;';
+    renderFuelPlan();
+    renderCharges();
+    // Move the "running low" pin if the economy, tank or level changed where it falls.
+    if (map && lowKey(fuelPlan()) !== drawnLow) { clearMap(); drawRoute(); drawStations(); }
+    $('#resultActions').classList.remove('hidden');
+    lastResult = { miles, cost, fuelCost, extra, split };
   }
+  let lastResult = null;
+
+  // ---------------------------------------------------------------- fuel plan (results card)
+  const frac = (x) => `${fmt(Math.max(0, Math.round(x * 100)), 0)}%`;
+  function renderFuelPlan() {
+    const el = $('#fuelPlan'), plan = fuelPlan();
+    el.classList.toggle('hidden', !plan);
+    if (!plan) { el.innerHTML = ''; return; }
+    const u = plan.ev ? 'kWh' : 'L', r = state.route;
+    const timeAt = (mile) => duration((r.seconds * mile) / plan.total);
+    const rangeLeft = (units) => `about ${fmt(Math.max(0, units / plan.per), 0)} mi`;
+    const price = (s) => (plan.ev ? (s.price != null ? chargerPrice(s, true) : 'price not published') : `${fmt(priceAt(s).p, 1)}p`);
+    const cost = (x) => {
+      const p = plan.ev ? x.s.price : priceAt(x.s)?.p;
+      return p > 0 ? ` (${gbp((x.fill * p) / 100)})` : '';
+    };
+    let head, body = '';
+    if (!plan.stops.length && plan.missing == null) {
+      head = `${plan.ev ? 'Enough charge' : 'Enough fuel'} for the whole trip`;
+      body = `<p>You'll arrive with about ${frac(plan.arrive / plan.tank)} left (${fmt(plan.arrive, 0)} ${u}, ${rangeLeft(plan.arrive)}).</p>`;
+    } else {
+      head = plan.firstLow < 1
+        ? `${plan.ev ? 'Charge' : 'Fill up'} near the start`
+        : `${plan.ev ? 'Charge' : 'Fuel'} gets low around mile ${fmt(plan.firstLow, 0)}, about ${timeAt(plan.firstLow)} in`;
+      body = `<ol class="fp-stops">${plan.stops.map((x, i) => `
+        <li><button type="button" class="fp-stop" data-id="${escapeHtml(x.s.id)}">
+          <span class="fp-n">${i + 1}</span>
+          <span class="fp-main"><b>${escapeHtml(x.s.name)}</b> · ${price(x.s)}
+            <small>Mile ${fmt(x.at, 0)} (${timeAt(x.at)} in), ${fmt(x.s.off, 1)} mi off route · arrive with ${frac(x.left / plan.tank)} · ${plan.ev ? 'charge to 80%' : 'fill'} about ${fmt(x.fill, 0)} ${u}${cost(x)}</small></span>
+        </button></li>`).join('')}</ol>`;
+      if (plan.missing != null) {
+        body += `<p class="fp-warn">${plan.loaded
+          ? `No ${plan.ev ? 'rapid chargers' : 'stations with prices'} within your max detour before mile ${fmt(plan.missing, 0)}. Try a wider detour below, and don't leave it late.`
+          : `${plan.ev ? 'Charger' : 'Price'} data hasn't loaded, so no stop can be suggested yet.`}</p>`;
+      } else if (plan.arrive != null) {
+        body += `<p>Then you'll arrive with about ${frac(plan.arrive / plan.tank)} left.</p>`;
+      }
+    }
+    el.innerHTML = `<div class="fp-head"><span class="fp-icon" aria-hidden="true">${plan.ev ? '⚡' : '⛽'}</span>${head}</div>${body}
+      ${plan.stops.length || plan.missing != null ? `<p class="fp-note">Assumes ${plan.ev ? 'you charge to 80% at rapid chargers and want 20% in reserve' : 'you fill to full and keep 15% in reserve'}, picking the cheapest within your max detour (${state.detour === 0.5 ? '½' : state.detour} mi) in the 50 miles before you'd run low.</p>` : ''}`;
+  }
+  $('#fuelPlan').addEventListener('click', (e) => { const b = e.target.closest('.fp-stop'); if (b) focusStation(b.dataset.id); });
+
+  // ---------------------------------------------------------------- road charges
+  let pendingChargeChoice = null;
+  function updateCharges() {
+    const r = state.route;
+    state.charges = r ? TripCharges.detect({
+      steps: r.steps, coords: r.geometry.coordinates,
+      vehicle: { year: state.vehicle?.fuel === state.fuel ? state.vehicle.year : null, fuel: state.fuel },
+    }) : [];
+  }
+  const included = (c) => c.amount > 0 && (state.chargeChoice[c.id] ?? c.include);
+  const chargesTotal = () => state.charges.filter(included).reduce((n, c) => n + c.amount, 0);
+  function renderCharges() {
+    const el = $('#charges'), list = state.charges;
+    el.classList.toggle('hidden', !list.length);
+    if (!list.length) { el.innerHTML = ''; return; }
+    const link = (c) => (c.url ? ` <a href="${c.url}" target="_blank" rel="noopener">Check or pay</a>` : '');
+    el.innerHTML = `<div class="ch-head">Road charges on this route</div>${list.map((c) => {
+      const name = `${escapeHtml(c.name)}${c.count > 1 ? ` <span class="ch-x">× ${c.count}</span>` : ''}`;
+      if (c.kind === 'warning' || c.exempt || c.amount == null) {
+        const icon = c.exempt ? '✓' : '!';
+        return `<div class="ch-row info ${c.exempt ? 'ok' : 'warn'}"><span class="ch-icon">${icon}</span>
+          <span class="ch-name">${name}</span><span class="ch-amt">${c.exempt ? '£0' : '—'}</span>
+          <span class="ch-note">${escapeHtml(c.note)}${link(c)}</span></div>`;
+      }
+      return `<label class="ch-row"><input type="checkbox" data-id="${c.id}" ${included(c) ? 'checked' : ''} />
+        <span class="ch-name">${name}</span><span class="ch-amt">${c.about ? '~' : ''}${gbp(c.amount)}</span>
+        <span class="ch-note">${c.unsure ? '<b>Only if your car misses the standard</b>: tick to add it. ' : ''}${escapeHtml(c.note)}${link(c)}</span></label>`;
+    }).join('')}<p class="ch-foot">Ticked charges are added to the trip cost. Prices are for a car and change from time to time, so check before you go. Zones are charged once a day; tolls each time you cross.</p>`;
+  }
+  $('#charges').addEventListener('change', (e) => {
+    const box = e.target.closest('input[data-id]');
+    if (!box) return;
+    state.chargeChoice[box.dataset.id] = box.checked;
+    render();
+  });
+
+  // ---------------------------------------------------------------- toast
+  let toastTimer;
+  function toast(text) {
+    const el = $('#toast');
+    el.textContent = text; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  // ---------------------------------------------------------------- share
+  // The link carries the places and the figures used, so whoever opens it sees the same trip.
+  const b64 = (str) => btoa(String.fromCharCode(...new TextEncoder().encode(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const unb64 = (str) => new TextDecoder().decode(Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)));
+  const round5 = (n) => Math.round(n * 1e5) / 1e5;
+  function shareUrl() {
+    const r = state.route, f = state.fuels[state.fuel];
+    const data = {
+      s: r.points.map((p) => [p.label, round5(p.lat), round5(p.lon)]), r: r.roundTrip ? 1 : 0,
+      f: state.fuel, e: effectiveEfficiency(), p: f.price, n: state.people,
+      c: state.charges.filter(included).map((c) => c.id),
+    };
+    return `${location.origin}${location.pathname}#t=${b64(JSON.stringify(data))}`;
+  }
+  function shareText() {
+    const r = state.route, res = lastResult, pts = r.points;
+    const route = pts.map((p) => p.label).join(' → ') + (r.roundTrip ? ` → ${pts[0].label}` : '');
+    const lines = [
+      `${route}`,
+      `${fmt(res.miles, res.miles < 100 ? 1 : 0)} miles, about ${duration(r.seconds)} driving.`,
+      `${state.fuel === 'electric' ? 'Charging' : 'Fuel'}: ${gbp(res.fuelCost)}${res.extra ? `, road charges: ${gbp(res.extra)}` : ''}. Total ${gbp(res.cost)}.`,
+    ];
+    if (res.split) lines.push(`Split ${state.people} ways: ${gbp(res.cost / state.people)} each.`);
+    return lines.join('\n');
+  }
+  $('#shareBtn').addEventListener('click', async () => {
+    if (!state.route || !lastResult) return;
+    const url = shareUrl(), text = shareText();
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Trip cost', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    try {
+      await navigator.clipboard.writeText(`${text}\n${url}`);
+      toast('Trip details and link copied');
+    } catch {
+      prompt('Copy this link to share the trip:', url);
+    }
+  });
+  function loadShared() {
+    const m = location.hash.match(/^#t=([\w-]+)/);
+    if (!m) return false;
+    history.replaceState(null, '', location.pathname + location.search);
+    let d;
+    try { d = JSON.parse(unb64(m[1])); } catch { return false; }
+    if (!Array.isArray(d.s) || d.s.length < 2) return false;
+    const fuel = DEFAULTS[d.f] ? d.f : state.fuel;
+    state.fuel = fuel; fuelSeg.set(fuel, false);
+    const f = state.fuels[fuel];
+    if (d.e > 0) { f.efficiency = d.e; delete f.estimated; delete f.base; }
+    if (d.p > 0) usePrice(d.p, 'the price in the shared link', fuel);
+    state.people = Math.min(9, Math.max(1, Number(d.n) || 1));
+    $('#people').textContent = state.people;
+    if (Array.isArray(d.c)) pendingChargeChoice = Object.fromEntries(d.c.map((id) => [id, true]));
+    loadPlaces(d.s.map(([label, lat, lon]) => ({ label: String(label), detail: '', lat: Number(lat), lon: Number(lon) })), Boolean(d.r));
+    syncFuelInputs(); renderMileageHint();
+    toast('Showing a shared trip');
+    return true;
+  }
+  // Put a list of places into the stops editor and work the trip out.
+  function loadPlaces(points, roundTrip) {
+    state.stops = points.slice(0, MAX_STOPS).map((p) => ({ id: nextStopId++, place: p, text: p.label }));
+    renderStopInputs();
+    state.trip = roundTrip ? 'return' : 'single';
+    tripSeg.set(state.trip, false);
+    if (state.mode !== 'trip') setMode('trip');
+    tripForm.requestSubmit();
+  }
+
+  // ---------------------------------------------------------------- regular trips
+  // Saved on this device only. Costs are worked out afresh with today's economy and price,
+  // so they follow fuel prices as they change.
+  const TRIPS_KEY = 'tripxyz-trips';
+  let trips = [];
+  try { trips = JSON.parse(localStorage.getItem(TRIPS_KEY) || '[]').filter((t) => t && Array.isArray(t.points)); } catch { trips = []; }
+  const saveTrips = () => localStorage.setItem(TRIPS_KEY, JSON.stringify(trips));
+  const tripKey = (points, roundTrip) => `${roundTrip ? 'R' : 'S'}:${points.map((p) => `${round5(p.lat)},${round5(p.lon)}`).join(';')}`;
+  const WEEKS_PER_MONTH = 52 / 12;
+
+  // The price a regular trip is costed at: your own typed price if you have one, else
+  // today's typical (median) UK price, so it doesn't depend on one trip's cheapest station.
+  function regularPrice(fuel) {
+    const f = state.fuels[fuel];
+    if (f.userPrice && !f.priceNote) return { p: f.price, basis: 'your price' };
+    const g = GRADES[fuel]?.[0], avg = state.prices.averages?.[g];
+    if (avg) return { p: avg, basis: 'today\'s typical UK price' };
+    return { p: f.price, basis: 'your price' };
+  }
+  function tripCost(t) {
+    const miles = t.meters / METERS_PER_MILE;
+    const units = miles * unitsPerMile(t.fuel);
+    return (units * regularPrice(t.fuel).p) / 100 + (t.charges || 0);
+  }
+
+  let saveTimes = 5;
+  $('#saveBtn').addEventListener('click', () => {
+    const form = $('#saveForm');
+    if (!form.classList.contains('hidden')) { form.classList.add('hidden'); return; }
+    const r = state.route, key = tripKey(r.points, r.roundTrip);
+    const existing = trips.find((t) => t.key === key);
+    $('#saveName').value = existing?.name || `${r.points[0].label} → ${r.points[r.points.length - 1].label}`.slice(0, 40);
+    saveTimes = existing?.perWeek || 5;
+    $('#saveTimes').textContent = saveTimes;
+    form.classList.remove('hidden');
+    $('#saveName').focus(); $('#saveName').select();
+  });
+  $('#saveForm').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-times]');
+    if (!b) return;
+    saveTimes = Math.min(21, Math.max(1, saveTimes + Number(b.dataset.times)));
+    $('#saveTimes').textContent = saveTimes;
+  });
+  $('#saveForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const r = state.route;
+    if (!r) return;
+    const key = tripKey(r.points, r.roundTrip);
+    const t = {
+      key, name: $('#saveName').value.trim() || 'My trip', perWeek: saveTimes, roundTrip: r.roundTrip,
+      points: r.points.map((p) => ({ label: p.label, detail: p.detail || '', lat: round5(p.lat), lon: round5(p.lon) })),
+      meters: r.meters, seconds: r.seconds, fuel: state.fuel, charges: chargesTotal(),
+    };
+    const i = trips.findIndex((x) => x.key === key);
+    if (i >= 0) trips[i] = t; else trips.unshift(t);
+    saveTrips();
+    $('#saveForm').classList.add('hidden');
+    renderSaved();
+    toast(i >= 0 ? 'Regular trip updated' : 'Saved to your regular trips');
+  });
+
+  function renderSaved() {
+    const card = $('#savedCard');
+    card.classList.toggle('hidden', !trips.length || state.mode !== 'trip');
+    if (!trips.length) return;
+    const fuels = [...new Set(trips.map((t) => t.fuel))];
+    $('#savedSub').textContent = `Costed at ${fuels.map((f) => `${fmt(regularPrice(f).p, 1)}p${f === 'electric' ? '/kWh' : ''} (${regularPrice(f).basis})`).join(' and ')} and your economy, so they follow fuel prices. Saved on this device.`;
+    let month = 0;
+    $('#savedList').innerHTML = trips.map((t, i) => {
+      const per = tripCost(t), week = per * t.perWeek;
+      month += week * WEEKS_PER_MONTH;
+      const miles = t.meters / METERS_PER_MILE;
+      return `<li data-i="${i}">
+        <button type="button" class="sv-open" data-i="${i}" title="Open this trip">
+          <span class="sv-name">${escapeHtml(t.name)}</span>
+          <span class="sv-meta">${fmt(miles, miles < 100 ? 1 : 0)} mi${t.roundTrip ? ' there and back' : ''} · ${gbp(per)} a trip${t.charges ? ' incl. charges' : ''}</span>
+        </button>
+        <div class="sv-times stepper" aria-label="Times a week">
+          <button type="button" data-step="-1" data-i="${i}" aria-label="Fewer times a week">−</button><output>${t.perWeek}×</output><button type="button" data-step="1" data-i="${i}" aria-label="More times a week">+</button>
+        </div>
+        <span class="sv-cost"><b>${gbp(week)}</b>/wk<small>${gbp(week * WEEKS_PER_MONTH)}/month</small></span>
+        <button type="button" class="icon-btn sv-del" data-del="${i}" title="Remove" aria-label="Remove ${escapeHtml(t.name)}">${icons.remove}</button>
+      </li>`;
+    }).join('');
+    $('#savedTotal').innerHTML = trips.length > 1 ? `All regular trips: <b>${gbp(month)}</b> a month, ${gbp(month * 12)} a year` : `About <b>${gbp(month * 12)}</b> a year`;
+  }
+  $('#savedList').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]'), step = e.target.closest('[data-step]'), open = e.target.closest('.sv-open');
+    if (del) { trips.splice(Number(del.dataset.del), 1); saveTrips(); renderSaved(); return; }
+    if (step) {
+      const t = trips[Number(step.dataset.i)];
+      t.perWeek = Math.min(21, Math.max(1, t.perWeek + Number(step.dataset.step)));
+      saveTrips(); renderSaved(); return;
+    }
+    if (open) {
+      const t = trips[Number(open.dataset.i)];
+      if (t.fuel !== state.fuel && DEFAULTS[t.fuel]) { state.fuel = t.fuel; fuelSeg.set(t.fuel, false); syncFuelInputs(); renderMileageHint(); persist(); }
+      loadPlaces(t.points, t.roundTrip);
+      window.scrollTo({ top: $('#tripForm').getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' });
+    }
+  });
 
   // ---------------------------------------------------------------- theme and home
   function applyTheme(theme, remember) {
@@ -1161,7 +1603,9 @@
 
   // ---------------------------------------------------------------- start up
   initMap();
-  loadPrices();
+  loadPrices().then(renderSaved);
+  renderSaved();
+  loadShared();
   if (state.fuel === 'electric' || state.nearFuel === 'electric') loadChargers();
   services.config()
     .then((c) => { vehicleLookup = Boolean(c.vehicleLookup); })
