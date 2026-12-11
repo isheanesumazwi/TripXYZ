@@ -22,7 +22,8 @@
 
   const saved = JSON.parse(localStorage.getItem('tripxyz') || '{}');
   const state = {
-    mode: saved.mode || 'trip',
+    // The page always opens on Trip cost, whichever mode was used last time.
+    mode: 'trip',
     trip: saved.trip || 'single',
     fuel: saved.fuel || 'petrol',
     fuels: { ...structuredClone(DEFAULTS), ...(saved.fuels || {}) },
@@ -39,15 +40,18 @@
     showPrices: saved.showPrices ?? true,
     tescoOnly: false,
     sortPrice: true,
-    priceMode: 'manual',
     priceSource: null,
+    where: 'all',
     prices: { loaded: false, updatedAt: null, index: null, count: 0, averages: null },
     chargers: { loaded: false, updatedAt: null, index: null, count: 0 },
     routeChargers: [],
     speeds: new Set(saved.speeds || ['slow', 'fast', 'rapid', 'ultra']),
   };
+  // A price picked from a station or the route figures belongs to that trip, so only a
+  // price the user typed is kept between visits.
+  for (const f of Object.values(state.fuels)) if (f.priceNote) { delete f.userPrice; delete f.priceNote; }
   const persist = () => localStorage.setItem('tripxyz', JSON.stringify({
-    mode: state.mode, trip: state.trip, fuel: state.fuel, fuels: state.fuels, mileage: state.mileage,
+    trip: state.trip, fuel: state.fuel, fuels: state.fuels, mileage: state.mileage,
     nearFuel: state.nearFuel, radius: state.radius, detour: state.detour, showPrices: state.showPrices,
     speeds: [...state.speeds],
   }));
@@ -129,40 +133,53 @@
   const fuelSeg = segmented($('#fuelType'), state.fuel, (v) => {
     state.fuel = v; persist(); syncFuelInputs(); renderMileageHint();
     if (v === 'electric') loadChargers();
-    if (state.route) { applyAutoPrice(); refreshStations(); }
+    if (state.route) { autoPriceIfFree(); refreshStations(); }
     render();
   });
   segmented($('#detour'), state.detour, (v) => {
     state.detour = Number(v); persist();
-    if (state.priceMode === 'auto') applyAutoPrice();
+    autoPriceIfFree(); renderDetourHelp();
+    refreshStations(); render();
+  });
+  segmented($('#where'), state.where, (v) => {
+    state.where = v;
+    autoPriceIfFree();
     refreshStations(); render();
   });
 
   // ---------------------------------------------------------------- mileage
   // No loss for the first 20k miles, then about 1% per 10k miles, capped at 15%.
   // Electric cars lose range more slowly, so they get half the penalty.
-  function wearPenalty() {
+  // Only an economy estimated from the registration is reduced: a figure the user
+  // typed is taken to be their real-world economy and used exactly as entered.
+  function wearPenalty(fuel = state.fuel) {
     const m = Number(state.mileage);
-    if (!m || m <= 20000) return 0;
+    if (!state.fuels[fuel].estimated || !m || m <= 20000) return 0;
     const p = Math.min(0.15, ((m - 20000) / 10000) * 0.01);
-    return state.fuel === 'electric' ? p / 2 : p;
+    return fuel === 'electric' ? p / 2 : p;
   }
-  const effectiveEfficiency = () => state.fuels[state.fuel].efficiency * (1 - wearPenalty());
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const effectiveEfficiency = (fuel = state.fuel) => {
+    const f = state.fuels[fuel];
+    return f.estimated ? round1(f.base * (1 - wearPenalty(fuel))) : f.efficiency;
+  };
   const effUnit = () => (state.fuel === 'electric' ? 'mi/kWh' : 'mpg');
 
   const mileageInput = $('#mileage'), mileageHint = $('#mileageHint');
   if (state.mileage) mileageInput.value = state.mileage;
   function renderMileageHint(prefix = '') {
-    const pen = wearPenalty();
+    const pen = wearPenalty(), f = state.fuels[state.fuel];
     mileageHint.className = 'hint';
-    mileageHint.innerHTML = pen
-      ? `${prefix}Economy reduced ${fmt(pen * 100, 1)}% for mileage: using <b>${fmt(effectiveEfficiency(), 1)} ${effUnit()}</b>. Clear the mileage if you entered your car's real-world economy.`
-      : (prefix || (state.mileage ? 'Low mileage: no adjustment needed.' : ''));
+    let text = '';
+    if (pen) text = `Estimated economy of ${fmt(f.base, 1)} ${effUnit()} reduced ${fmt(pen * 100, 1)}% for mileage, so <b>${fmt(effectiveEfficiency(), 1)} ${effUnit()}</b> is used below. If you know your car's real-world economy, type it in and it will be used exactly as entered.`;
+    else if (state.mileage && f.estimated) text = 'Low mileage, so the estimated economy needs no adjustment.';
+    else if (state.mileage) text = 'Your own economy figure is used exactly as entered. Mileage only adjusts an economy estimated from your reg.';
+    mileageHint.innerHTML = prefix + text;
   }
   mileageInput.addEventListener('input', () => {
     const m = parseInt(mileageInput.value, 10);
     state.mileage = m > 0 ? m : null;
-    persist(); renderMileageHint(); render();
+    persist(); syncFuelInputs(); renderMileageHint(); render();
   });
 
   // ---------------------------------------------------------------- fuel inputs
@@ -172,20 +189,22 @@
     $('#effLabel').textContent = ev ? 'Efficiency' : 'Fuel economy';
     $('#effUnit').textContent = effUnit();
     $('#priceLabel').textContent = ev ? 'Price per kWh' : 'Price per litre';
-    effInput.step = ev ? '0.1' : '1';
-    effInput.value = f.efficiency;
+    effInput.step = '0.1';
+    effInput.value = effectiveEfficiency();
     priceInput.value = f.price;
   }
+  // Typing an economy figure replaces the estimate, so no mileage adjustment applies to it.
   effInput.addEventListener('input', () => {
-    const e = parseFloat(effInput.value);
-    if (e > 0) state.fuels[state.fuel].efficiency = e;
+    const e = parseFloat(effInput.value), f = state.fuels[state.fuel];
+    if (e > 0) { f.efficiency = e; delete f.estimated; delete f.base; }
     persist(); renderMileageHint(); render();
   });
+  // A typed price is the user's choice: it stays until they pick another one.
   priceInput.addEventListener('input', () => {
-    const p = parseFloat(priceInput.value);
-    if (p > 0) state.fuels[state.fuel].price = p;
-    delete state.fuels[state.fuel].livePriceDefault;
-    state.priceMode = 'manual'; state.priceSource = null;
+    const p = parseFloat(priceInput.value), f = state.fuels[state.fuel];
+    if (p > 0) f.price = p;
+    delete f.livePriceDefault; delete f.priceNote;
+    f.userPrice = true; state.priceSource = null;
     persist(); renderPriceHint(); render();
   });
   syncFuelInputs();
@@ -218,9 +237,11 @@
       const v = await services.vehicle(reg);
       const kind = v.efficiency.kind;
       state.fuel = kind;
-      state.fuels[kind].efficiency = kind === 'electric' ? v.efficiency.milesPerKwh : v.efficiency.mpg;
+      const estimate = kind === 'electric' ? v.efficiency.milesPerKwh : v.efficiency.mpg;
+      Object.assign(state.fuels[kind], { base: estimate, efficiency: estimate, estimated: true });
+      if (v.mileage) state.mileage = v.mileage;
       fuelSeg.set(kind, false); syncFuelInputs(); persist();
-      if (state.route) { applyAutoPrice(); refreshStations(); }
+      if (state.route) { autoPriceIfFree(); refreshStations(); }
 
       const title = [v.year, v.make, v.model].filter(Boolean).join(' ');
       const meta = [v.colour, v.fuelType && v.fuelType.toLowerCase(), v.engineCapacity && `${v.engineCapacity} cc`].filter(Boolean).join(' · ');
@@ -229,7 +250,7 @@
       showVehicleMessage(`Economy ${v.efficiency.source}. You can adjust it below.`);
 
       if (v.mileage) {
-        state.mileage = v.mileage; mileageInput.value = v.mileage; persist();
+        mileageInput.value = v.mileage;
         const when = new Date(v.motMileageDate).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
         const projected = v.mileage !== Math.round(v.motMileage / 100) * 100;
         renderMileageHint(`Last MOT (${when}): ${fmt(v.motMileage)} miles${projected ? `, so about ${fmt(v.mileage)} today` : ''}. `);
@@ -430,12 +451,12 @@
     const builtIn = { petrol: [135.9, DEFAULTS.petrol.price], diesel: [141.9, DEFAULTS.diesel.price] };
     for (const [fuel, grade] of [['petrol', 'E10'], ['diesel', 'B7']]) {
       const f = state.fuels[fuel];
-      if (avg[grade] && (builtIn[fuel].includes(f.price) || f.livePriceDefault)) {
+      if (avg[grade] && !f.userPrice && (builtIn[fuel].includes(f.price) || f.livePriceDefault)) {
         f.price = avg[grade];
         f.livePriceDefault = true;
       }
     }
-    if (state.priceMode !== 'auto') syncFuelInputs();
+    if (!state.priceSource) syncFuelInputs();
     persist();
   }
 
@@ -454,50 +475,107 @@
     for (const g of GRADES[curFuel()] || []) if (s.prices[g]) return { grade: g, p: s.prices[g] };
     return null;
   }
-  function visibleStations() {
-    if (isEV()) return curStations().filter((s) => s.off <= limit() && state.speeds.has(s.speed));
-    if (!GRADES[curFuel()]) return [];
-    return curStations().filter((s) => s.off <= limit() && priceAt(s));
+  // Stations reached on the way are split by where they sit on the trip, because many
+  // people fill up near home before setting off. The "near" circle shrinks on short trips.
+  const WHERE_LABEL = { all: 'on your route', start: 'near the start', along: 'on the way', end: 'near your destination' };
+  function zoneRadius() {
+    const r = state.route;
+    const legs = r.roundTrip ? r.legs.slice(0, -1) : r.legs;
+    const oneWay = legs.reduce((n, l) => n + l.meters, 0) / METERS_PER_MILE;
+    return Math.min(5, Math.max(1, oneWay / 4));
   }
+  function zoneOf(s) {
+    if (s.zone) return s.zone;
+    const pts = state.route.points, a = pts[0], b = pts[pts.length - 1], radius = zoneRadius();
+    const toStart = TripGeo.miles(a.lat, a.lon, s.lat, s.lon), toEnd = TripGeo.miles(b.lat, b.lon, s.lat, s.lon);
+    s.zone = Math.min(toStart, toEnd) > radius ? 'along' : toStart <= toEnd ? 'start' : 'end';
+    return s.zone;
+  }
+
+  function visibleStations() {
+    let list;
+    if (isEV()) list = curStations().filter((s) => s.off <= limit() && state.speeds.has(s.speed));
+    else if (!GRADES[curFuel()]) return [];
+    else list = curStations().filter((s) => s.off <= limit() && priceAt(s));
+    if (state.mode === 'trip' && state.route && state.where !== 'all') list = list.filter((s) => zoneOf(s) === state.where);
+    return list;
+  }
+
+  // A station's timestamp is when its price last changed. Retailers must report a change
+  // within 30 minutes, so an old timestamp usually means the price hasn't moved. Prices
+  // unchanged for over a week are labelled, and those unchanged for over a month are
+  // greyed out and left out of the cheapest pick and the route figures, unless nothing
+  // else is in range.
+  const OLD_DAYS = 7, STALE_DAYS = 30;
+  function ageDays(s) {
+    if (s.kind === 'charger') return null;
+    const t = Date.parse(s.updated || '');
+    return Number.isFinite(t) ? Math.max(0, (Date.now() - t) / 864e5) : null;
+  }
+  const isStale = (s) => ageDays(s) > STALE_DAYS;
+  const isOld = (s) => ageDays(s) > OLD_DAYS;
+  function ageLabel(s) {
+    const d = ageDays(s);
+    if (d == null || d <= OLD_DAYS) return '';
+    return `unchanged for ${d < 14 ? `${Math.round(d)} days` : d < 60 ? `${Math.round(d / 7)} wk` : `${Math.round(d / 30)} mo`}`;
+  }
+  const freshFirst = (list) => { const fresh = list.filter((s) => !isStale(s)); return fresh.length ? fresh : list; };
+
   // Tesla-only sites are left out of "cheapest" because most EVs cannot use them.
   const priced = (list) => list.filter((s) => priceAt(s)?.p != null && !(s.kind === 'charger' && /tesla[- ]only/i.test(s.operator || '')));
-  const cheapest = (list) => priced(list).reduce((best, s) => (!best || priceAt(s).p < priceAt(best).p ? s : best), null);
+  const cheapest = (list) => freshFirst(priced(list)).reduce((best, s) => (!best || priceAt(s).p < priceAt(best).p ? s : best), null);
   const fastest = (list) => list.reduce((best, s) => (!best || (s.maxKw || 0) > (best.maxKw || 0) ? s : best), null);
   const SPEED_LABEL = Object.fromEntries(TripGeo.SPEEDS.map((s) => [s.id, s.label]));
 
+  // Straight-line distance off the route, as a rough extra driving time there and back:
+  // roads add about a third to the distance, at about 22 mph on local roads.
+  const detourMinutes = (off) => Math.max(1, Math.round((off * 2 * 1.3) / 22 * 60));
+
+  // Until the user chooses a price, use the cheapest station in range.
+  const userPrice = () => Boolean(state.fuels[state.fuel].userPrice);
+  function autoPriceIfFree() { if (state.route && !userPrice()) applyAutoPrice(); else renderPriceHint(); }
+
   function applyAutoPrice() {
-    if (!GRADES[state.fuel]) return;
-    const list = visibleStations();
-    const pick = cheapest(list.filter((s) => s.tesco)) || cheapest(list);
+    if (!GRADES[state.fuel]) return renderPriceHint();
+    const pick = cheapest(visibleStations());
     state.priceSource = pick;
     if (pick) {
-      state.priceMode = 'auto';
-      state.fuels[state.fuel].price = priceAt(pick).p;
-      priceInput.value = priceAt(pick).p;
+      const f = state.fuels[state.fuel];
+      delete f.userPrice; delete f.priceNote;
+      f.price = priceAt(pick).p;
+      priceInput.value = f.price;
       persist();
     }
     renderPriceHint();
   }
 
-  function setPriceFrom(s, fuel = state.fuel) {
-    const pr = priceAt(s);
-    if (!pr) return;
-    state.fuels[fuel].price = pr.p;
-    priceInput.value = pr.p;
-    state.priceMode = s === state.priceSource ? 'auto' : 'manual';
+  function usePrice(price, note, fuel = state.fuel) {
+    const f = state.fuels[fuel];
+    f.price = price;
+    f.userPrice = true;
+    f.priceNote = note;
+    delete f.livePriceDefault;
+    if (fuel === state.fuel) priceInput.value = price;
+    state.priceSource = null;
     persist();
-    if (state.priceMode === 'auto') renderPriceHint();
-    else showPriceHint(`<span class="tag live">LIVE</span> <span>Using <b>${escapeHtml(s.name)}</b>${s.postcode ? `, ${escapeHtml(s.postcode)}` : ''}.</span>`, state.route && !isEV());
+  }
+  const stationNote = (s) => `${s.name}${s.postcode ? `, ${s.postcode}` : ''}`;
+
+  function setPriceFrom(s) {
+    const pr = priceAt(s);
+    if (!pr || pr.p == null) return;
+    usePrice(pr.p, stationNote(s));
+    renderPriceHint();
     render();
   }
 
-  const priceHint = $('#priceHint');
+  const priceHint = $('#priceHint'), priceStats = $('#priceStats');
   function showPriceHint(html, withReset) {
     priceHint.className = 'hint price-hint';
-    priceHint.innerHTML = html + (withReset ? ' <button type="button" class="link-btn" data-action="use-tesco">Use cheapest Tesco on route</button>' : '');
+    priceHint.innerHTML = html + (withReset ? ` <button type="button" class="link-btn" data-action="use-cheapest">Use cheapest ${WHERE_LABEL[state.where]}</button>` : '');
   }
   priceHint.addEventListener('click', (e) => {
-    if (e.target.closest('[data-action="use-tesco"]')) { applyAutoPrice(); refreshStations(); render(); }
+    if (e.target.closest('[data-action="use-cheapest"]')) { applyAutoPrice(); refreshStations(); render(); }
     if (e.target.closest('[data-action="use-charger"]')) { const c = journeyCharger(); if (c) setPriceFrom(c); }
   });
 
@@ -508,25 +586,53 @@
     return cheapest(paid.filter((s) => s.speed === 'rapid' || s.speed === 'ultra')) || cheapest(paid);
   }
 
+  // Lowest, median and highest price in range, so the user can choose their own basis.
+  function routePrices() {
+    const list = isEV() ? priced(visibleStations()).filter((s) => s.price > 0) : freshFirst(priced(visibleStations()));
+    const v = list.map((s) => priceAt(s).p).sort((a, b) => a - b);
+    if (v.length < 2) return null;
+    const mid = Math.floor(v.length / 2);
+    const median = v.length % 2 ? v[mid] : round1((v[mid - 1] + v[mid]) / 2);
+    return { count: v.length, values: [['Lowest', v[0]], ['Median', median], ['Highest', v[v.length - 1]]] };
+  }
+
+  function renderPriceStats() {
+    const stats = state.mode === 'trip' && state.route ? routePrices() : null;
+    priceStats.classList.toggle('hidden', !stats);
+    if (!stats) { priceStats.innerHTML = ''; return; }
+    const cur = state.fuels[state.fuel].price, unit = isEV() ? 'p/kWh' : 'p';
+    priceStats.innerHTML = `<div class="ps-lbl">Prices ${WHERE_LABEL[state.where]} · ${stats.count} ${isEV() ? 'chargers' : 'stations'}</div>
+      <div class="ps-row">${stats.values.map(([label, v]) => `<button type="button" class="ps ${v === cur ? 'on' : ''}" data-price="${v}" data-label="${label}">
+        <span>${label}</span><b>${fmt(v, 1)}${unit}</b></button>`).join('')}</div>`;
+  }
+  priceStats.addEventListener('click', (e) => {
+    const b = e.target.closest('button.ps');
+    if (!b) return;
+    usePrice(Number(b.dataset.price), `the ${b.dataset.label.toLowerCase()} price ${WHERE_LABEL[state.where]}`);
+    renderPriceHint(); render();
+  });
+
   function renderPriceHint() {
+    renderPriceStats();
     if (!state.route) { priceHint.innerHTML = ''; return; }
+    const f = state.fuels[state.fuel];
+    const using = f.priceNote ? `<span class="tag live">LIVE</span> <span>Using <b>${escapeHtml(f.priceNote)}</b>.</span>` : '<span>Using your own price.</span>';
     if (state.fuel === 'electric') {
       const c = journeyCharger();
-      if (!c) { priceHint.innerHTML = ''; return; }
+      if (!c) { priceHint.innerHTML = f.userPrice ? using : ''; return; }
       const kind = c.speed === 'rapid' || c.speed === 'ultra' ? 'rapid charger' : 'public charger';
       priceHint.className = 'hint price-hint';
-      priceHint.innerHTML = `<span>Cheapest ${kind} on your route: <b>${escapeHtml(c.name)}</b>, ${chargerPrice(c, true)}.</span>
+      priceHint.innerHTML = (f.userPrice ? `${using} ` : '') + `<span>Cheapest ${kind} ${WHERE_LABEL[state.where]}: <b>${escapeHtml(c.name)}</b>, ${chargerPrice(c, true)}.</span>
         <button type="button" class="link-btn" data-action="use-charger">Use this price</button>`;
       return;
     }
-    if (state.priceMode === 'auto' && state.priceSource) {
-      const s = state.priceSource;
-      const label = s.tesco ? 'Cheapest Tesco on your route' : 'No Tesco on your route. Cheapest station';
-      return showPriceHint(`<span class="tag live">LIVE</span> <span>${label}: <b>${escapeHtml(s.name)}</b>${s.postcode ? `, ${escapeHtml(s.postcode)}` : ''}</span>`);
+    if (f.userPrice) return showPriceHint(using, visibleStations().length > 0);
+    if (state.priceSource) {
+      const s = state.priceSource, age = ageLabel(s);
+      return showPriceHint(`<span class="tag live">LIVE</span> <span>Cheapest ${WHERE_LABEL[state.where]}: <b>${escapeHtml(stationNote(s))}</b>${age ? ` <span class="age">${age}</span>` : ''}</span>`);
     }
-    if (visibleStations().length) return showPriceHint('<span>Using your own price.</span>', true);
     if (!state.prices.loaded) return showPriceHint('<span>Live prices are unavailable right now.</span>');
-    showPriceHint('<span>No stations with live prices within your detour. Try a wider detour.</span>');
+    showPriceHint(`<span>No stations with live prices ${WHERE_LABEL[state.where]} within your detour. Try a wider detour.</span>`);
   }
 
   // ---------------------------------------------------------------- map
@@ -546,10 +652,8 @@
       if (pr?.p == null) return;
       setMode('trip');
       state.fuel = fuel; fuelSeg.set(fuel, false); syncFuelInputs(); renderMileageHint();
-      state.fuels[fuel].price = pr.p; priceInput.value = pr.p;
-      state.priceMode = 'manual'; state.priceSource = null; persist();
-      showPriceHint(`<span class="tag live">LIVE</span> <span>Using <b>${escapeHtml(s.name)}</b>${s.postcode ? `, ${escapeHtml(s.postcode)}` : ''}.</span>`);
-      render();
+      usePrice(pr.p, stationNote(s), fuel);
+      renderPriceHint(); render();
     } else {
       setPriceFrom(s);
     }
@@ -627,7 +731,7 @@
 
   function stationHtml(s, best, label) {
     const ev = s.kind === 'charger';
-    const cls = ev ? `ev ${s.speed} ${best ? 'best' : ''}` : `${s.tesco ? 'tesco' : ''} ${best ? 'best' : ''}`;
+    const cls = ev ? `ev ${s.speed} ${best ? 'best' : ''}` : `${s.tesco ? 'tesco' : ''} ${best ? 'best' : ''} ${isStale(s) ? 'stale' : ''}`;
     const text = ev ? `⚡${s.maxKw ?? '?'}kW` : fmt(priceAt(s).p, 1);
     return label ? `<div class="st-pill ${cls}">${text}</div>` : `<div class="st-dot ${cls}"></div>`;
   }
@@ -637,12 +741,13 @@
     legend.classList.toggle('hidden', !show);
     legend.innerHTML = isEV()
       ? '<span><i class="lg ultra"></i>Ultra-rapid</span><span><i class="lg rapid"></i>Rapid</span><span><i class="lg fast"></i>Fast / slow</span>'
-      : '<span><i class="lg cheapest"></i>Cheapest</span><span><i class="lg tesco"></i>Tesco</span><span><i class="lg other"></i>Other</span>';
+      : '<span><i class="lg cheapest"></i>Cheapest</span><span><i class="lg tesco"></i>Tesco</span><span><i class="lg other"></i>Other</span><span><i class="lg stale"></i>Unchanged for a month+</span>';
   }
 
   const whereText = (s, short) => (state.mode === 'near' || s.along == null
     ? `${fmt(s.off, 1)} mi away`
-    : short ? `${fmt(s.along, 0)} mi in · ${fmt(s.off, 1)} mi off` : `${fmt(s.along, 0)} mi into the trip · ${fmt(s.off, 1)} mi off route`);
+    : short ? `${fmt(s.along, 0)} mi in · ${fmt(s.off, 1)} mi off (~${detourMinutes(s.off)} min)`
+      : `${fmt(s.along, 0)} mi into the trip · ${fmt(s.off, 1)} mi off route, about ${detourMinutes(s.off)} min extra`);
 
   const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && (navigator.maxTouchPoints > 1 || /iPhone|iPod/.test(navigator.userAgent));
   const directionsUrl = (s) => (isApple
@@ -684,7 +789,7 @@
       <div class="pp-addr">${escapeHtml(s.address)}</div>
       ${s.postcode ? `<div class="pp-postcode">${escapeHtml(s.postcode)}</div>` : ''}
       <div class="pp-prices">${rows}</div>
-      <div class="pp-meta">${whereText(s)}${updated ? ` · updated ${updated}` : ''}</div>
+      <div class="pp-meta">${whereText(s)}${updated ? ` · <span class="${isOld(s) ? 'age' : ''}">price last changed ${updated}</span>` : ''}</div>
       <div class="pp-actions">
         <a class="pp-btn pp-dir" href="${directionsUrl(s)}" target="_blank" rel="noopener">Directions</a>
         <button class="pp-btn" data-id="${escapeHtml(s.id)}">${state.mode === 'near' ? 'Use price' : 'Use this price'}</button>
@@ -701,7 +806,7 @@
     const ev = isEV();
     const best = ev ? fastest(list) : cheapest(list);
     // Fuel: cheapest first. Chargers: fastest first.
-    const byPrice = [...list].sort(ev ? (a, b) => (b.maxKw || 0) - (a.maxKw || 0) : (a, b) => priceAt(a).p - priceAt(b).p);
+    const byPrice = [...list].sort(ev ? (a, b) => (b.maxKw || 0) - (a.maxKw || 0) : (a, b) => isStale(a) - isStale(b) || priceAt(a).p - priceAt(b).p);
     let labelled = null;
     if (list.length > 25 && map.getZoom() < 12) {
       labelled = new Set(byPrice.slice(0, 10));
@@ -768,34 +873,36 @@
 
     $('#stopsTitle').textContent = near ? `Fuel prices near ${state.near.place.label}` : 'Fuel stations on your route';
     $('#stopsNote').textContent = 'Live prices from the UK Government Fuel Finder scheme. Detour is straight-line distance from the route.';
-    $('#detour').classList.toggle('hidden', near);
+    showTripTools(near);
 
     const all = visibleStations();
     const best = cheapest(all), tesco = cheapest(all.filter((s) => s.tesco));
     const tescoCount = all.filter((s) => s.tesco).length;
+    const staleCount = all.filter(isStale).length;
     const grade = GRADE_NAMES[GRADES[curFuel()][0]];
-    $('#stopsSub').textContent = `${all.length} stations selling ${grade} · ${tescoCount} Tesco · prices updated ${ago(state.prices.updatedAt)}`;
+    $('#stopsSub').textContent = `${all.length} stations selling ${grade} · ${tescoCount} Tesco${staleCount ? ` · ${staleCount} unchanged for over a month` : ''} · prices downloaded ${ago(state.prices.updatedAt)}`;
+    const bestLabel = near ? '★ Cheapest nearby' : `★ Cheapest ${WHERE_LABEL[state.where]}`;
     $('#highlights').innerHTML = all.length
-      ? highlight('<span class="tag tesco">TESCO</span> Cheapest Tesco', tesco) + highlight(near ? '★ Cheapest nearby' : '★ Cheapest on route', best, 'best')
+      ? highlight(bestLabel, best, 'best') + highlight('<span class="tag tesco">TESCO</span> Cheapest Tesco', tesco)
       : '';
 
     const order = (s) => (near ? s.off : s.along);
     const list = (state.tescoOnly ? all.filter((s) => s.tesco) : all)
-      .sort(state.sortPrice ? (a, b) => priceAt(a).p - priceAt(b).p || order(a) - order(b) : (a, b) => order(a) - order(b));
+      .sort(state.sortPrice ? (a, b) => isStale(a) - isStale(b) || priceAt(a).p - priceAt(b).p || order(a) - order(b) : (a, b) => order(a) - order(b));
 
     $('#stopsList').innerHTML = list.length ? list.slice(0, 60).map((s) => {
-      const pr = priceAt(s);
+      const pr = priceAt(s), age = ageLabel(s);
       const tag = s.tesco && !/tesco/i.test(s.name) ? ' <span class="tag tesco">TESCO</span>' : '';
-      return `<li data-id="${escapeHtml(s.id)}" class="${s === best ? 'best' : ''}">
+      return `<li data-id="${escapeHtml(s.id)}" class="${s === best ? 'best' : ''} ${isStale(s) ? 'stale' : ''}">
         <span class="s-name">${escapeHtml(s.name)}${tag}</span>
-        <span class="s-price">${fmt(pr.p, 1)}p<small>${pr.grade}</small></span>
+        <span class="s-price">${fmt(pr.p, 1)}p<small>${pr.grade}${age ? ` · <span class="age">${age}</span>` : ''}</small></span>
         <span class="s-meta">${whereText(s, true)} · ${escapeHtml([s.postcode, s.address].filter(Boolean).join(' · '))}</span>
       </li>`;
-    }).join('') : `<li class="none">${near ? 'No stations match. Try a bigger radius.' : 'No stations match. Try a wider detour.'}</li>`;
+    }).join('') : `<li class="none">${near ? 'No stations match. Try a bigger radius.' : `No stations ${WHERE_LABEL[state.where]} match. Try a wider detour${state.where !== 'all' ? ' or another part of the trip' : ''}.`}</li>`;
   }
   function renderChargers(near) {
     $('#stopsTitle').textContent = near ? `EV chargers near ${state.near.place.label}` : 'EV chargers on your route';
-    $('#detour').classList.toggle('hidden', near);
+    showTripTools(near);
     $('#stopsNote').textContent = 'Charge points from GRIDSERVE and Open Charge Map. GRIDSERVE prices include VAT; other prices are as listed by the operator. Detour is straight-line distance from the route.';
 
     const all = visibleStations();
@@ -822,10 +929,32 @@
       : `<li class="none">${state.speeds.size ? (near ? 'No chargers match. Try a bigger radius or another speed.' : 'No chargers match. Try a wider detour or another speed.') : 'Choose at least one charger speed.'}</li>`;
   }
 
+  function showTripTools(near) {
+    $('#detourBox').classList.toggle('hidden', near);
+    $('#whereBox').classList.toggle('hidden', near);
+    if (!near && state.route) $('#whereHelp').textContent = `“Near” means within ${fmt(zoneRadius(), zoneRadius() < 2 ? 1 : 0)} mi of the start or the destination.`;
+  }
+  function renderDetourHelp() {
+    const d = state.detour;
+    $('#detourHelp').textContent = `How far you'll go off your route to fill up: up to ${d === 0.5 ? '½' : d} mi, about ${detourMinutes(d)} min extra driving.`;
+  }
+  renderDetourHelp();
+
   $('#stopsList').addEventListener('click', (e) => { const li = e.target.closest('li[data-id]'); if (li) focusStation(li.dataset.id); });
   $('#highlights').addEventListener('click', (e) => { const b = e.target.closest('.hl[data-id]'); if (b) focusStation(b.dataset.id); });
 
-  function refreshStations() { drawStations(); renderStops(); renderPriceHint(); }
+  // Prices are downloaded every 30 minutes. If the file is much older than that, the
+  // download has stopped, so say so rather than show old prices as if they were live.
+  const NOTICE_HOURS = 3;
+  function renderDataNotice() {
+    const el = $('#dataNotice'), data = dataset();
+    const hours = (Date.now() - Date.parse(data.updatedAt || '')) / 36e5;
+    const show = !isEV() && data.loaded && hours > NOTICE_HOURS;
+    el.classList.toggle('hidden', !show);
+    if (show) el.textContent = `Prices were last downloaded ${ago(data.updatedAt)}, so some may have changed since. Check the price at the pump.`;
+  }
+
+  function refreshStations() { drawStations(); renderStops(); renderPriceHint(); renderDataNotice(); }
 
   // ---------------------------------------------------------------- modes
   function setMode(mode) {
@@ -837,7 +966,7 @@
     $('#nearForm').classList.toggle('hidden', mode !== 'near');
     $('#resultCard').classList.toggle('hidden', mode !== 'trip');
     if (map) { map.resize(); redrawMap(true); }
-    renderStops(); renderPriceHint();
+    renderStops(); renderPriceHint(); renderDataNotice();
   }
   const modeSeg = segmented($('#mode'), state.mode, setMode);
 
@@ -903,7 +1032,7 @@
       state.route = { ...r, points, roundTrip };
       state.routeStations = state.prices.index ? state.prices.index.alongRoute(r.geometry.coordinates, ROUTE_SEARCH_MILES) : [];
       state.routeChargers = state.chargers.index ? state.chargers.index.alongRoute(r.geometry.coordinates, ROUTE_SEARCH_MILES) : [];
-      if (GRADES[state.fuel]) applyAutoPrice();
+      if (GRADES[state.fuel] && !userPrice()) applyAutoPrice();
       if (map) redrawMap(true);
       renderStops(); renderPriceHint();
       render(true);
@@ -945,12 +1074,16 @@
     card.classList.add('has');
     if (fresh) { card.classList.remove('pop'); void card.offsetWidth; card.classList.add('pop'); }
 
-    animateCost($('#resCost'), cost);
-    $('#resTripLabel').textContent = r.roundTrip ? 'Estimated fuel cost, there and back' : 'Estimated fuel cost';
+    // With passengers, the cost each is what people want to know, so it becomes the headline.
+    const split = state.people > 1;
+    animateCost($('#resCost'), split ? cost / state.people : cost);
+    $('#resTripLabel').textContent = split
+      ? `Fuel cost each, split ${state.people} ways${r.roundTrip ? ', there and back' : ''}`
+      : r.roundTrip ? 'Estimated fuel cost, there and back' : 'Estimated fuel cost';
     $('#resBadge').textContent = r.points.length > 2
       ? `${r.points.length} stops${r.roundTrip ? ' · return' : ''}`
       : r.roundTrip ? 'Return trip' : 'One way';
-    $('#resPerPerson').textContent = state.people > 1 ? `${gbp(cost / state.people)} each between ${state.people} people` : ' ';
+    $('#resPerPerson').innerHTML = split ? `<b>${gbp(cost)}</b> in total` : '&nbsp;';
     $('#resDist').textContent = `${fmt(miles, miles < 100 ? 1 : 0)} mi`;
     const miText = (m) => `${fmt(m, m < 100 ? 1 : 0)} mi`;
     $('#resDistSub').textContent = r.roundTrip && r.points.length === 2
@@ -969,6 +1102,7 @@
     $('#resFuel').textContent = ev ? `${fmt(units, 1)} kWh` : `${fmt(units, 1)} L`;
     $('#resFuelSub').textContent = `at ${fmt(efficiency, 1)} ${effUnit()} · ${fmt(price, 1)}p`;
     $('#resPerMile').textContent = `${fmt((cost / miles) * 100, 1)}p`;
+    $('#resPerMileSub').innerHTML = split ? `${fmt((cost / miles) * 100 / state.people, 1)}p each` : '&nbsp;';
   }
 
   // ---------------------------------------------------------------- theme and home
@@ -1027,7 +1161,6 @@
 
   // ---------------------------------------------------------------- start up
   initMap();
-  if (state.mode !== 'trip') setMode(state.mode);
   loadPrices();
   if (state.fuel === 'electric' || state.nearFuel === 'electric') loadChargers();
   services.config()

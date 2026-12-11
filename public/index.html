@@ -102,6 +102,7 @@
           </div>
 
           <p id="priceHint" class="hint price-hint" aria-live="polite"></p>
+          <div id="priceStats" class="price-stats hidden" aria-label="Use a price from your route"></div>
 
           <div class="people">
             <span>Split cost between</span>
@@ -176,10 +177,10 @@
             <div class="badge" id="resBadge">One way</div>
           </div>
           <div class="tiles">
+            <div class="tile key"><span class="t-lbl">Cost per mile</span><span class="t-val" id="resPerMile">—</span><span class="t-sub" id="resPerMileSub">&nbsp;</span></div>
             <div class="tile"><span class="t-lbl">Total distance</span><span class="t-val" id="resDist">—</span><span class="t-sub" id="resDistSub">&nbsp;</span></div>
-            <div class="tile"><span class="t-lbl">Drive time</span><span class="t-val" id="resTime">—</span><span class="t-sub">without stops</span></div>
             <div class="tile"><span class="t-lbl" id="resFuelLbl">Fuel used</span><span class="t-val" id="resFuel">—</span><span class="t-sub" id="resFuelSub">&nbsp;</span></div>
-            <div class="tile"><span class="t-lbl">Cost per mile</span><span class="t-val" id="resPerMile">—</span><span class="t-sub">&nbsp;</span></div>
+            <div class="tile"><span class="t-lbl">Drive time</span><span class="t-val" id="resTime">—</span><span class="t-sub">without stops</span></div>
           </div>
           <ul class="legs hidden" id="resLegs"></ul>
           <p class="fineprint">Estimates use the fastest driving route. Real costs vary with traffic, speed, load and weather.</p>
@@ -191,13 +192,28 @@
               <h3 id="stopsTitle">Fuel stations on your route</h3>
               <p class="stops-sub" id="stopsSub">&nbsp;</p>
             </div>
-            <div class="segmented mini" id="detour" role="radiogroup" aria-label="Maximum detour">
-              <button type="button" role="radio" aria-checked="false" data-value="0.5">½ mi</button>
-              <button type="button" role="radio" aria-checked="true" data-value="1">1 mi</button>
-              <button type="button" role="radio" aria-checked="false" data-value="3">3 mi</button>
-              <span class="seg-thumb"></span>
+            <div class="detour-box" id="detourBox">
+              <div class="tool-lbl" id="detourLbl">Max detour</div>
+              <div class="segmented mini" id="detour" role="radiogroup" aria-labelledby="detourLbl" aria-describedby="detourHelp">
+                <button type="button" role="radio" aria-checked="false" data-value="0.5">½ mi</button>
+                <button type="button" role="radio" aria-checked="true" data-value="1">1 mi</button>
+                <button type="button" role="radio" aria-checked="false" data-value="3">3 mi</button>
+                <span class="seg-thumb"></span>
+              </div>
             </div>
           </div>
+          <p class="detour-help" id="detourHelp"></p>
+          <div class="where-box" id="whereBox">
+            <div class="segmented four where" id="where" role="radiogroup" aria-label="Where on the trip">
+              <button type="button" role="radio" aria-checked="true" data-value="all">All</button>
+              <button type="button" role="radio" aria-checked="false" data-value="start">Near start</button>
+              <button type="button" role="radio" aria-checked="false" data-value="along">On the way</button>
+              <button type="button" role="radio" aria-checked="false" data-value="end">Near end</button>
+              <span class="seg-thumb"></span>
+            </div>
+            <p class="detour-help" id="whereHelp"></p>
+          </div>
+          <p class="data-notice hidden" id="dataNotice" role="status"></p>
           <div class="highlights" id="highlights"></div>
           <div class="stops-tools">
             <label class="chip-toggle fuel-only"><input type="checkbox" id="tescoOnly" /><span>Tesco only</span></label>
@@ -219,7 +235,10 @@
     <button type="button" class="btn btn-primary feedback-trigger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/></svg><span>Suggest improvements</span></button>
   </section>
 
-  <footer class="foot">Routing © OpenStreetMap contributors · OSRM · Photon. Vehicle data from DVSA and DVLA. Fuel prices from the UK Government Fuel Finder scheme. © Isheanesu Mazwi</footer>
+  <footer class="foot">Routing © OpenStreetMap contributors · OSRM · Photon. Vehicle data from DVSA and DVLA. Fuel prices from the UK Government Fuel Finder scheme. © Isheanesu Mazwi
+    <!-- Version shown to visitors. Change it with each major update. -->
+    <div class="version">Version 1.2.1</div>
+  </footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="config.js"></script>

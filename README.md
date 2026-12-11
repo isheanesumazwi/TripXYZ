@@ -10,15 +10,15 @@ TripXYZ works out how far a UK car journey is and what the fuel will cost, using
 
 ## Features
 
-- **Trip cost.** Pick a start and destination, one way or return. TripXYZ shows the total distance in miles, the drive time, the fuel used and the cost. It can also split the cost between passengers.
+- **Trip cost.** Pick a start and destination, one way or return. TripXYZ shows the total distance in miles, the drive time, the fuel used and the cost. It can also split the cost between passengers, and then shows the cost each as the headline figure.
 - **Multiple stops.** Tap **+ Add stop** to plan A → B → C and beyond, up to 10 stops. Stops can be moved up or removed, and each leg's distance and time is listed. A return trip drives back from the last stop to the start.
-- **Live prices on the route.** Every station within your chosen detour of the route is shown on the map. The price per litre defaults to the cheapest Tesco on the route, or the cheapest station if there's no Tesco. You can pick any station and use its price instead.
+- **Live prices on the route.** Every station within your chosen detour of the route is shown on the map. The price per litre defaults to the cheapest station on the route. You can tap the lowest, median or highest price on the route, pick any station, or type your own price, and your choice is kept when you recalculate. Filter stations to near the start, on the way or near your destination, since many people fill up before setting off. A station's price time is when it last changed, so prices unchanged for over a week are labelled, and those unchanged for over a month are greyed out and left out of the cheapest pick. If the price file itself is more than 3 hours old, a notice says when prices were last downloaded.
 - **Fuel prices in an area.** Search a place or use your location, choose a radius, and see every nearby station sorted by price.
 - **EV charging.** Choose Electric on a trip, or EV charging in the area search, to see public charge points with their power, connectors and price per kWh. Filter by slow, fast, rapid or ultra-rapid, and use any charger's price for the trip.
 - **Station details and directions.** Tap any station for its address, postcode and every fuel price, then open driving directions in Apple Maps or Google Maps.
 - **Prices switch.** Hide all station markers to see just the route, and show them again with one tap.
 - **Registration lookup.** Enter a UK number plate to get the make, model, fuel type and engine size, plus an estimated MPG.
-- **Mileage adjustment.** Older engines use a little more fuel, so the economy figure is reduced for high mileage. A registration lookup fills this in from the car's MOT history.
+- **Mileage adjustment.** Older engines use a little more fuel, so an economy figure estimated from a registration is reduced for high mileage, using the car's MOT history. A figure you type yourself is taken as your real-world economy and used exactly as entered.
 - **Works on a phone.** The layout is built mobile-first and the price toggle keeps the map readable.
 
 <img src="docs/phone.png" alt="TripXYZ on a phone" width="320" />
@@ -38,7 +38,7 @@ TripXYZ works out how far a UK car journey is and what the fuel will cost, using
 
 The website is a static page, so it runs free on GitHub Pages. Everything that needs a secret key happens out of sight of the browser:
 
-1. A scheduled GitHub Action runs every hour. It downloads every UK forecourt price from Fuel Finder using encrypted repository secrets, and publishes the result with the site as `data/stations.json`.
+1. Fuel Finder refuses requests from cloud servers such as GitHub Actions and Netlify, so prices are downloaded on a Mac every 30 minutes (`scripts/publish-prices.sh`) and pushed to the `prices` branch. The GitHub Action then publishes them with the site as `data/stations.json`.
 2. In the browser, TripXYZ plans the route, then finds the stations within a few miles of it using a simple spatial grid.
 3. The route goes through every stop in order, and a return trip adds the drive home from the last stop.
 4. The cost is `total miles ÷ mpg × 4.546 litres per gallon × price per litre`. Petrol is priced as E10 unleaded and diesel as B7.
@@ -47,8 +47,8 @@ The website is a static page, so it runs free on GitHub Pages. Everything that n
 ### The numbers
 
 - **MPG from a registration** is estimated from the official CO₂ figure when a DVLA key is set, with a 10% real-world correction. Otherwise it is estimated from engine size, fuel type and age.
-- **Mileage** has no effect up to 20,000 miles. After that, economy drops about 1% per 10,000 miles, up to 15%. Electric cars get half that. Leave mileage blank if you entered your car's real-world MPG.
-- **Detour** is the straight-line distance from a station to the route.
+- **Mileage** only adjusts an estimated economy. It has no effect up to 20,000 miles. After that, economy drops about 1% per 10,000 miles, up to 15%. Electric cars get half that. The economy field always shows the figure actually used.
+- **Detour** is the straight-line distance from a station to the route. The time shown is a rough guide: the distance there and back, plus a third for roads, at 22 mph.
 
 These are estimates. Real fuel use depends on traffic, speed, load and weather.
 
@@ -74,10 +74,18 @@ Running locally turns on registration lookup and keeps live prices refreshed eve
 ## Deploy to GitHub Pages
 
 1. Go to **Settings → Pages** and set **Source** to **GitHub Actions**.
-2. Go to **Settings → Secrets and variables → Actions** and add `FUEL_FINDER_CLIENT_ID`, `FUEL_FINDER_CLIENT_SECRET`, `GRIDSERVE_API_KEY` and `OCM_API_KEY`.
+2. Go to **Settings → Secrets and variables → Actions** and add `GRIDSERVE_API_KEY` and `OCM_API_KEY`.
 3. Push to `main`, or run the **Deploy to GitHub Pages** workflow by hand.
 
-The workflow redeploys every hour with fresh prices. If the price download fails, the site keeps the last published prices.
+### Fuel prices from a Mac
+
+The Fuel Finder API refuses requests from GitHub's and Netlify's servers, so a Mac downloads the prices instead:
+
+```bash
+zsh scripts/install-price-schedule.sh
+```
+
+This copies the repo to `~/Library/Application Support/TripXYZ`, copies the two `FUEL_FINDER_*` settings from `.env`, and runs `scripts/publish-prices.sh` every 30 minutes while the Mac is awake. Each run pushes the prices to the `prices` branch and starts the Pages workflow. The log is at `~/Library/Logs/tripxyz-prices.log`. The workflow warns when the prices it publishes are more than 3 hours old. To stop the schedule, run `launchctl bootout gui/$(id -u)/com.tripxyz.prices`.
 
 ### Vehicle lookup API on Netlify
 
