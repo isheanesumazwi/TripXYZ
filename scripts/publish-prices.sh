@@ -26,7 +26,7 @@ node --env-file="$BASE/fuel-finder.env" scripts/update-prices.js "$OUT" >/dev/nu
 blob=$(git hash-object -w "$OUT")
 tree=$(printf '100644 blob %s\tstations.json\n' "$blob" | git mktree)
 commit=$(git commit-tree "$tree" -m "Fuel prices $(date -u +%Y-%m-%dT%H:%MZ)")
-git push --quiet --force origin "$commit:refs/heads/prices"
+git push --quiet --force origin "${commit}:refs/heads/prices"
 
 gh workflow run pages.yml --ref main --repo "$REPO_SLUG"
 echo "$(date '+%F %T') published $(node -e 'console.log(require(process.argv[1]).stations.length)' "$OUT") stations"
