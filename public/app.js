@@ -16,6 +16,7 @@
   const GRADES = { petrol: ['E10', 'E5'], diesel: ['B7', 'SDV'] };
   const GRADE_NAMES = { E10: 'Unleaded (E10)', E5: 'Super unleaded (E5)', B7: 'Diesel (B7)', SDV: 'Super diesel' };
   const HERO = {
+    data: ['Fuel prices<br /><span class="accent">over time</span>', 'Typical UK pump prices since November, where they are likely to go next, the news behind them, and every tax, toll and charge in a trip.'],
     trip: ['How much will<br /><span class="accent">the drive cost?</span>', "Enter your reg, pick where you're going, and get the distance and fuel cost in seconds."],
     near: ['Where is fuel<br /><span class="accent">cheapest near you?</span>', 'Pick a town, postcode or your location to see live pump prices around it.'],
   };
@@ -808,6 +809,7 @@
     clearMap();
     const bounds = state.mode === 'trip' ? drawRoute() : drawNearArea();
     drawStations();
+    drawChargeZones();
     if (fit) map.fitBounds(bounds || UK_BOUNDS, bounds ? (state.mode === 'trip' ? 36 : 24) : 8);
   }
 
@@ -832,17 +834,37 @@
     <div class="pp-prices"><span>Car</span><span class="sel">${t.about ? 'about ' : ''}${gbp(t.price)} each way</span></div>
     <div class="pp-addr">${escapeHtml(t.note)}</div>
     <div class="pp-actions"><a class="pp-btn pp-dir" href="${t.url}" target="_blank" rel="noopener">Check or pay</a></div>`;
+  // Only the zones and tolls that matter right now: those on the planned route, or those
+  // inside the area searched for prices.
+  function relevantCharges() {
+    const none = { zones: [], tolls: [] };
+    if (!window.TripCharges) return none;
+    if (state.mode === 'trip' && state.route) {
+      const ids = new Set(state.charges.map((c) => c.id));
+      return { zones: TripCharges.ZONES.filter((z) => ids.has(z.id)), tolls: TripCharges.TOLLS.filter((t) => ids.has(t.id)) };
+    }
+    if (state.mode === 'near' && state.near) {
+      const { lat, lon } = state.near.place, r = state.radius;
+      return {
+        zones: TripCharges.ZONES.filter((z) => TripCharges.depth(lat, lon, z.shape) > -r),
+        tolls: TripCharges.TOLLS.filter((t) => TripGeo.miles(lat, lon, t.at[0], t.at[1]) <= r + 1),
+      };
+    }
+    return none;
+  }
   function drawChargeZones() {
     chargeLayers.forEach((l) => l.remove());
     chargeLayers = [];
-    if (!map || !state.showCharges || !window.TripCharges) return;
-    for (const z of TripCharges.ZONES) {
+    const { zones, tolls } = relevantCharges();
+    $('#chargesSwitch').classList.toggle('hidden', !zones.length && !tolls.length);
+    if (!map || !state.showCharges) return;
+    for (const z of zones) {
       const opts = { color: ZONE_COLOURS[z.id] || '#bf8cff', popup: () => zonePopup(z) };
       chargeLayers.push(z.shape.polygon
         ? map.addPolygon(z.shape.polygon, opts)
         : map.addZoneCircle(z.shape.lat, z.shape.lon, z.shape.radius * METERS_PER_MILE, opts));
     }
-    for (const t of TripCharges.TOLLS) {
+    for (const t of tolls) {
       chargeLayers.push(map.addMarker({
         lat: t.at[0], lon: t.at[1], zIndex: 1200, title: t.name,
         html: `<div class="toll-pin">£${t.price % 1 ? t.price.toFixed(2) : t.price}</div>`, popup: () => tollPopup(t),
@@ -1154,6 +1176,7 @@
   function showTripTools(near) {
     $('#detourBox').classList.toggle('hidden', near);
     $('#whereBox').classList.toggle('hidden', near);
+    $('#detourHelp').classList.toggle('hidden', near);
     if (!near && state.route) $('#whereHelp').textContent = `“Near” means within ${fmt(zoneRadius(), zoneRadius() < 2 ? 1 : 0)} mi of the start or the destination.`;
   }
   function renderDetourHelp() {
@@ -1182,12 +1205,15 @@
   function setMode(mode) {
     state.mode = mode; persist();
     modeSeg.set(mode, false);
+    document.body.dataset.mode = mode;
     $('.hero h1').innerHTML = HERO[mode][0];
     $('.hero p').textContent = HERO[mode][1];
     $('#tripForm').classList.toggle('hidden', mode !== 'trip');
     $('#nearForm').classList.toggle('hidden', mode !== 'near');
     $('#resultCard').classList.toggle('hidden', mode !== 'trip');
     renderSaved();
+    if (mode === 'data') { history.replaceState(null, '', '#data'); window.scrollTo({ top: 0 }); return; }
+    if (location.hash === '#data') history.replaceState(null, '', location.pathname + location.search);
     if (map) { map.resize(); redrawMap(true); }
     renderStops(); renderPriceHint(); renderDataNotice();
   }
@@ -1391,6 +1417,7 @@
       steps: r.steps, coords: r.geometry.coordinates,
       vehicle: { year: state.vehicle?.fuel === state.fuel ? state.vehicle.year : null, fuel: state.fuel },
     }) : [];
+    drawChargeZones();
   }
   const included = (c) => c.amount > 0 && (state.chargeChoice[c.id] ?? c.include);
   const chargesTotal = () => state.charges.filter(included).reduce((n, c) => n + c.amount, 0);
@@ -1639,7 +1666,7 @@
       // Tally turns it into a full-width sheet on small phone screens.
       Tally.openPopup(tallyId, {
         width: 376, emoji: { text: '👋', animation: 'wave' }, autoClose: 3000,
-        hiddenFields: { page: state.mode === 'near' ? 'area-search' : 'trip', theme: currentTheme() },
+        hiddenFields: { page: { near: 'area-search', data: 'fuel-data' }[state.mode] || 'trip', theme: currentTheme() },
       });
     } catch {
       tallyScript = null;
@@ -1717,7 +1744,7 @@
       <span class="cf-note">${escapeHtml(note)}${url ? ` <a href="${url}" target="_blank" rel="noopener">More</a>` : ''}</span></li>`;
     $('#costFacts').innerHTML = `
       <div class="cf-group"><h4>Tax in every litre</h4><ul class="cf-list">${C.FACTS.taxes.map((f) => item(f.name, f.value, f.note, f.url)).join('')}</ul>
-      <p>Prices checked December 2026. Zones and tolls show on the map with the Charges switch, and any on your route are added to the trip.</p></div>
+      <p>Prices checked December 2026. Zones and tolls show on the map when a trip or price search goes through them, and any on your route are added to the trip cost.</p></div>
       <div class="cf-group"><h4>Charging zones</h4><ul class="cf-list">${C.ZONES.filter((z) => !z.warning).map((z) => item(z.name, z.id === 'congestion' ? '£18 a day' : `${gbp(z.price({}))} a day`, z.note({}), z.url)).join('')}
         ${item('Scotland\'s low emission zones', '£60 fine', 'Glasgow, Edinburgh, Aberdeen and Dundee. No charge to pay, but cars that miss the standard (petrol before 2006, diesel before late 2015) are fined for driving in.', 'https://www.lowemissionzones.scot/')}</ul></div>
       <div class="cf-group"><h4>Tolls for a car</h4><ul class="cf-list">${C.TOLLS.map((t) => item(t.name, `${t.about ? '~' : ''}${gbp(t.price)}`, t.note, t.url)).join('')}</ul></div>`;
@@ -1735,7 +1762,8 @@
   initMap();
   loadPrices().then(renderSaved);
   renderSaved();
-  loadShared();
+  if (!loadShared() && location.hash === '#data') setMode('data');
+  document.body.dataset.mode = state.mode;
   loadTrends();
   if (state.fuel === 'electric' || state.nearFuel === 'electric') loadChargers();
   services.config()

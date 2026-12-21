@@ -44,7 +44,8 @@
         <p>Enter your reg, pick where you're going, and get the distance and fuel cost in seconds.</p>
         <div class="segmented mode" id="mode" role="radiogroup" aria-label="What do you want to do?">
           <button type="button" role="radio" aria-checked="true" data-value="trip">Trip cost</button>
-          <button type="button" role="radio" aria-checked="false" data-value="near">Fuel prices in an area</button>
+          <button type="button" role="radio" aria-checked="false" data-value="near">Fuel prices</button>
+          <button type="button" role="radio" aria-checked="false" data-value="data">Fuel data</button>
           <span class="seg-thumb"></span>
         </div>
       </section>
@@ -263,7 +264,7 @@
               <span class="track"><span class="knob"></span></span>
               <span class="switch-lbl">Prices</span>
             </label>
-            <label class="switch" title="Show tolls, the Congestion Charge, ULEZ and clean air zones on the map">
+            <label class="switch hidden" id="chargesSwitch" title="Show the tolls and charging zones on your route or in your search">
               <input type="checkbox" id="showCharges" checked />
               <span class="track"><span class="knob"></span></span>
               <span class="switch-lbl">Charges</span>
@@ -319,7 +320,7 @@
 
   <footer class="foot">Routing © OpenStreetMap contributors · OSRM · Photon. Vehicle data from DVSA and DVLA. Fuel prices from the UK Government Fuel Finder scheme. © Isheanesu Mazwi
     <!-- Version shown to visitors. Change it with each major update. -->
-    <div class="version">Version 1.4.0</div>
+    <div class="version">Version 1.5.0</div>
   </footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
