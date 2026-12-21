@@ -37,17 +37,18 @@
   </header>
 
   <main class="wrap">
-    <section class="hero">
-      <h1>How much will<br /><span class="accent">the drive cost?</span></h1>
-      <p>Enter your reg, pick where you're going, and get the distance and fuel cost in seconds.</p>
-      <div class="segmented mode" id="mode" role="radiogroup" aria-label="What do you want to do?">
-        <button type="button" role="radio" aria-checked="true" data-value="trip">Trip cost</button>
-        <button type="button" role="radio" aria-checked="false" data-value="near">Fuel prices in an area</button>
-        <span class="seg-thumb"></span>
-      </div>
-    </section>
-
     <div class="grid">
+      <div class="side">
+      <section class="hero">
+        <h1>How much will<br /><span class="accent">the drive cost?</span></h1>
+        <p>Enter your reg, pick where you're going, and get the distance and fuel cost in seconds.</p>
+        <div class="segmented mode" id="mode" role="radiogroup" aria-label="What do you want to do?">
+          <button type="button" role="radio" aria-checked="true" data-value="trip">Trip cost</button>
+          <button type="button" role="radio" aria-checked="false" data-value="near">Fuel prices in an area</button>
+          <span class="seg-thumb"></span>
+        </div>
+      </section>
+
       <form id="tripForm" class="card form" autocomplete="off" novalidate>
         <div class="section">
           <div class="section-head"><span class="step">1</span><h2>Your vehicle</h2></div>
@@ -173,19 +174,6 @@
         <p id="nearMsg" class="error" aria-live="assertive"></p>
       </form>
 
-      <section class="results">
-        <div class="card map-card">
-          <div id="map"></div>
-          <div class="map-overlay">
-            <label class="switch" title="Show fuel prices on the map">
-              <input type="checkbox" id="showPrices" checked />
-              <span class="track"><span class="knob"></span></span>
-              <span class="switch-lbl">Prices</span>
-            </label>
-          </div>
-          <div class="map-legend hidden" id="mapLegend"></div>
-        </div>
-
         <div class="card result-card" id="resultCard">
           <div class="result-top">
             <div>
@@ -263,8 +251,60 @@
           <ul class="stops" id="stopsList"></ul>
           <p class="fineprint" id="stopsNote">Live prices from the UK Government Fuel Finder scheme. Detour is straight-line distance from the route.</p>
         </div>
-      </section>
+
+      </div>
+
+      <div class="stage">
+        <div class="card map-card">
+          <div id="map"></div>
+          <div class="map-overlay">
+            <label class="switch" title="Show fuel prices on the map">
+              <input type="checkbox" id="showPrices" checked />
+              <span class="track"><span class="knob"></span></span>
+              <span class="switch-lbl">Prices</span>
+            </label>
+            <label class="switch" title="Show tolls, the Congestion Charge, ULEZ and clean air zones on the map">
+              <input type="checkbox" id="showCharges" checked />
+              <span class="track"><span class="knob"></span></span>
+              <span class="switch-lbl">Charges</span>
+            </label>
+          </div>
+          <div class="map-legend hidden" id="mapLegend"></div>
+        </div>
+      </div>
     </div>
+
+    <section class="trends" id="trends" aria-labelledby="trendsTitle">
+      <div class="card chart-card">
+        <div class="trend-head">
+          <div>
+            <h3 id="trendsTitle">UK pump prices</h3>
+            <p class="stops-sub" id="trendSub">&nbsp;</p>
+          </div>
+          <div class="segmented mini three" id="trendFuel" role="radiogroup" aria-label="Fuel shown on the chart">
+            <button type="button" role="radio" aria-checked="true" data-value="both">Both</button>
+            <button type="button" role="radio" aria-checked="false" data-value="E10">Petrol</button>
+            <button type="button" role="radio" aria-checked="false" data-value="B7">Diesel</button>
+            <span class="seg-thumb"></span>
+          </div>
+        </div>
+        <div class="chart" id="trendChart" role="img" aria-label="Chart of typical UK petrol and diesel prices"></div>
+        <p class="fineprint" id="trendNote"></p>
+      </div>
+      <div class="card outlook-card" id="outlookCard">
+        <h3>Price outlook <span class="tag beta">Next 2 weeks</span></h3>
+        <div id="outlook"><p class="stops-sub">Loading…</p></div>
+      </div>
+      <div class="card news-card" id="newsCard">
+        <h3>In the news</h3>
+        <ul class="news" id="newsList"></ul>
+        <p class="fineprint">Headlines from Google News about fuel and oil prices, refreshed with the prices.</p>
+      </div>
+      <div class="card costs-card">
+        <h3>What else goes into a trip's cost</h3>
+        <div id="costFacts"></div>
+      </div>
+    </section>
   </main>
 
   <section class="feedback-band feedback-trigger-wrap hidden">
@@ -279,7 +319,7 @@
 
   <footer class="foot">Routing © OpenStreetMap contributors · OSRM · Photon. Vehicle data from DVSA and DVLA. Fuel prices from the UK Government Fuel Finder scheme. © Isheanesu Mazwi
     <!-- Version shown to visitors. Change it with each major update. -->
-    <div class="version">Version 1.3.0</div>
+    <div class="version">Version 1.4.0</div>
   </footer>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
@@ -287,6 +327,7 @@
   <script src="geo.js"></script>
   <script src="charges.js"></script>
   <script src="map.js"></script>
+  <script src="trends.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

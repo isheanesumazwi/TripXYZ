@@ -18,6 +18,10 @@ TripXYZ works out how far a UK car journey is and what the fuel will cost, using
 - **Road charges.** Tolls (Dartford Crossing, M6 Toll, Mersey Gateway, Mersey Tunnels, Humber Bridge, Tyne Tunnel), London's Congestion Charge and ULEZ, and the Birmingham and Bristol clean air zones are found on the route and can be added to the trip cost. Charges that depend on the car's age are only added when the registration shows it misses the standard. Scotland's low emission zones are flagged as a warning.
 - **Share a trip.** Send the route, cost and split to the people you're travelling with. The link opens the same trip with the same figures.
 - **Regular trips.** Save a commute or school run with how many times a week you make it, and see the weekly, monthly and yearly cost. Costs use today's typical price, so they follow fuel prices. Saved on your device only.
+- **Price history.** A chart of typical UK petrol and diesel prices since the app started, with a point added at every price download. Days when prices weren't downloaded are estimated and drawn dotted.
+- **Two-week price outlook.** Each price download also fetches Brent crude, the pound-to-dollar rate and fuel news headlines. The outlook says whether pump prices are likely to rise or fall over the next two weeks, and by roughly how much, with the reasons: crude moves not yet passed on to the pumps, known fuel duty changes, and the tone of the news. It is a guide, and says how confident it is.
+- **What goes into a trip's cost.** Fuel duty, VAT, the charging zones and tolls in one list, and a Charges switch that shows the zones and tolls on the map.
+- **Fills the screen.** On landscape screens the map sits beside the form at full window height and stays in view while you scroll. Portrait screens and phones stack everything, with the map straight after the form.
 - **Fuel prices in an area.** Search a place or use your location, choose a radius, and see every nearby station sorted by price.
 - **EV charging.** Choose Electric on a trip, or EV charging in the area search, to see public charge points with their power, connectors and price per kWh. Filter by slow, fast, rapid or ultra-rapid, and use any charger's price for the trip.
 - **Station details and directions.** Tap any station for its address, postcode and every fuel price, then open driving directions in Apple Maps or Google Maps.
@@ -43,7 +47,7 @@ TripXYZ works out how far a UK car journey is and what the fuel will cost, using
 
 The website is a static page, so it runs free on GitHub Pages. Everything that needs a secret key happens out of sight of the browser:
 
-1. Fuel Finder refuses requests from cloud servers such as GitHub Actions and Netlify, so prices are downloaded on a Mac every 30 minutes (`scripts/publish-prices.sh`) and pushed to the `prices` branch. The GitHub Action then publishes them with the site as `data/stations.json`.
+1. Fuel Finder refuses requests from cloud servers such as GitHub Actions and Netlify, so prices are downloaded on a Mac every 30 minutes (`scripts/publish-prices.sh`) and pushed to the `prices` branch. The same run adds the day's typical prices to `history.json`, and fetches oil prices (Yahoo Finance, with FRED and the ECB as fallbacks) and Google News headlines into `market.json` with the price outlook. Market data is refreshed every two hours at most. The GitHub Action then publishes all three with the site in `data/`.
 2. In the browser, TripXYZ plans the route, then finds the stations within a few miles of it using a simple spatial grid.
 3. The route goes through every stop in order, and a return trip adds the drive home from the last stop.
 4. The cost is `total miles ÷ mpg × 4.546 litres per gallon × price per litre`. Petrol is priced as E10 unleaded and diesel as B7.
@@ -53,6 +57,7 @@ The website is a static page, so it runs free on GitHub Pages. Everything that n
 
 - **MPG from a registration** is estimated from the official CO₂ figure when a DVLA key is set, with a 10% real-world correction. Otherwise it is estimated from engine size, fuel type and age.
 - **Mileage** only adjusts an estimated economy. It has no effect up to 20,000 miles. After that, economy drops about 1% per 10,000 miles, up to 15%. Electric cars get half that. The economy field always shows the figure actually used.
+- **Price outlook** compares crude oil in pence per litre over the last week with three weeks earlier. Pump prices usually follow within two weeks, so that difference, plus 20% VAT, is the expected change; falls are passed on at 70% because retailers cut more slowly than they raise. Known fuel duty changes in the window are added. The likely range widens with the size of the move. News headlines are scored as rising or falling and only affect the stated confidence.
 - **Detour savings** compare each station's price with the cheapest station within 0.3 mi of the route (or the typical price if there isn't one), for the fill you'd need there (three quarters of the tank if you haven't set a level), and subtract the fuel used to drive the detour.
 - **Running low** means 15% of the tank left (20% for an EV). After each suggested stop the tank is full (80% for an EV).
 - **Road charges** are a car's prices, checked in December 2026. Zone outlines are simplified, so a route only counts when it goes clearly inside a zone. Always check the official page, linked from each charge, before you travel.
@@ -128,6 +133,7 @@ public/            Static website (deployed to GitHub Pages)
   app.js           UI, routing, cost calculation
   geo.js           Station data format and spatial search (shared with Node)
   charges.js       Tolls, congestion and clean air zones on a route (shared with Node)
+  trends.js        Price history chart
   map.js           Map layer: Google Maps, with OpenStreetMap as the fallback
   config.js        Optional address of a hosted API server
   data/            Published fuel prices
@@ -137,6 +143,8 @@ netlify/           Netlify function for the hosted vehicle lookup API
 fuel.js            Fuel Finder download and normalisation
 chargers.js        Charge point download: merges GRIDSERVE and Open Charge Map
 lib/opencharge.js  Open Charge Map download, daily cache and price parsing
+lib/history.js     Daily price history, filling missed days from stations' last price change
+lib/market.js      Oil prices, exchange rate and news downloads, and the price outlook
 scripts/           Price and charger downloads used by the GitHub Action
 ```
 

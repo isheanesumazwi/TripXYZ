@@ -15,37 +15,37 @@
   // Each crossing is charged every time it is used, so a return trip pays twice.
   const TOLLS = [
     {
-      id: 'dartford', name: 'Dartford Crossing', price: 3.5,
+      id: 'dartford', at: [51.4645, 0.2597], name: 'Dartford Crossing', price: 3.5,
       match: (s) => /queen elizabeth ii bridge|dartford (crossing|tunnel)/i.test(s.name) || (s.toll && /\bA282\b/.test(s.ref)),
       note: 'Charged 6am to 10pm, free overnight. Pay online by midnight the next day: there are no booths.',
       url: 'https://www.gov.uk/pay-dartford-crossing-charge',
     },
     {
-      id: 'm6toll', name: 'M6 Toll', price: 11.6, about: true,
+      id: 'm6toll', at: [52.6635, -1.9585], name: 'M6 Toll', price: 11.6, about: true,
       match: (s) => /\bM6 Toll\b/i.test(`${s.ref} ${s.name}`),
       note: 'Full-route car price by card. It varies by time of day and junction; the free M6 is the alternative.',
       url: 'https://www.m6toll.co.uk/',
     },
     {
-      id: 'mersey-gateway', name: 'Mersey Gateway / Silver Jubilee Bridge', price: 2.4,
+      id: 'mersey-gateway', at: [53.3452, -2.7305], name: 'Mersey Gateway / Silver Jubilee Bridge', price: 2.4,
       match: (s) => /mersey gateway|silver jubilee bridge/i.test(s.name),
       note: 'No booths: pay online by midnight the next day. Halton residents can register to cross free.',
       url: 'https://www.merseyflow.co.uk/',
     },
     {
-      id: 'mersey-tunnels', name: 'Mersey Tunnels', price: 2.4,
+      id: 'mersey-tunnels', at: [53.4065, -3.0045], name: 'Mersey Tunnels', price: 2.4,
       match: (s) => /queensway tunnel|kingsway tunnel/i.test(s.name),
       note: 'Pay at the toll plaza, or less with a Fast Tag.',
       url: 'https://www.merseytravel.gov.uk/tunnels/',
     },
     {
-      id: 'humber', name: 'Humber Bridge', price: 2,
+      id: 'humber', at: [53.7064, -0.4510], name: 'Humber Bridge', price: 2,
       match: (s) => /humber bridge/i.test(s.name),
       note: 'Price without a toll account; account holders pay less.',
       url: 'https://www.humberbridge.co.uk/',
     },
     {
-      id: 'tyne', name: 'Tyne Tunnel', price: 2.6,
+      id: 'tyne', at: [54.9893, -1.4835], name: 'Tyne Tunnel', price: 2.6,
       match: (s) => /tyne tunnel/i.test(s.name),
       note: 'No booths: pay online by midnight the next day.',
       url: 'https://www.tt2.co.uk/',
@@ -188,5 +188,13 @@
     return out;
   }
 
-  return { TOLLS, ZONES, detect, meetsStandard, depth };
+  // Other things in the price of a trip, for the page's "what goes into a trip's cost" list.
+  const FACTS = {
+    taxes: [
+      { name: 'Fuel duty', value: '52.95p a litre', note: 'Fixed per litre for petrol and diesel. A temporary 5p cut has been extended to 1 July 2027, when duty goes back to 57.95p: about 6p a litre more at the pump with VAT.', url: 'https://www.gov.uk/government/publications/fuel-duty-extension-to-the-cut-in-rates-to-july-2027/extension-to-the-cut-in-fuel-duty-rates-to-july-2027' },
+      { name: 'VAT on fuel', value: '20%', note: 'Charged on top of the fuel and the duty, so about a sixth of the pump price. Home charging an EV has 5% VAT; public chargers have 20%.' },
+    ],
+  };
+
+  return { TOLLS, ZONES, FACTS, detect, meetsStandard, depth };
 });

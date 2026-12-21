@@ -53,14 +53,19 @@
     vehicle: saved.vehicle || null,
     charges: [],
     chargeChoice: {},
+    showCharges: saved.showCharges ?? true,
+    trendFuel: 'both',
   };
+  // The page stacks into one column on portrait and narrow screens (see styles.css).
+  const wideLayout = matchMedia('(min-width: 1000px) and (min-aspect-ratio: 1/1)');
+  const stacked = () => !wideLayout.matches;
   // A price picked from a station or the route figures belongs to that trip, so only a
   // price the user typed is kept between visits.
   for (const f of Object.values(state.fuels)) if (f.priceNote) { delete f.userPrice; delete f.priceNote; }
   const persist = () => localStorage.setItem('tripxyz', JSON.stringify({
     trip: state.trip, fuel: state.fuel, fuels: state.fuels, mileage: state.mileage,
     nearFuel: state.nearFuel, radius: state.radius, detour: state.detour, showPrices: state.showPrices,
-    speeds: [...state.speeds], tank: state.tank, vehicle: state.vehicle,
+    speeds: [...state.speeds], tank: state.tank, vehicle: state.vehicle, showCharges: state.showCharges,
   }));
 
   // ---------------------------------------------------------------- helpers
@@ -120,6 +125,8 @@
     vehicle: (reg) => getJson(`${CONFIG.apiBase}api/vehicle?reg=${encodeURIComponent(reg)}`),
     config: () => getJson(`${CONFIG.apiBase}api/config`),
     stations: () => getJson('data/stations.json'),
+    history: () => getJson('data/history.json'),
+    market: () => getJson('data/market.json'),
     chargers: () => getJson('data/chargers.json'),
   };
 
@@ -795,14 +802,55 @@
     }
   }
 
+  // Great Britain and Northern Ireland, for the opening view.
+  const UK_BOUNDS = { south: 49.9, west: -8.2, north: 58.7, east: 1.8 };
   function redrawMap(fit) {
     clearMap();
     const bounds = state.mode === 'trip' ? drawRoute() : drawNearArea();
     drawStations();
-    if (fit && bounds) map.fitBounds(bounds, state.mode === 'trip' ? 36 : 24);
+    if (fit) map.fitBounds(bounds || UK_BOUNDS, bounds ? (state.mode === 'trip' ? 36 : 24) : 8);
   }
 
   let usingFallback = false;
+  // The map fills the space it is given, which changes with the window and layout.
+  if ('ResizeObserver' in window) new ResizeObserver(() => map?.resize()).observe($('#map'));
+
+  // ---------------------------------------------------------------- charge zones and tolls on the map
+  const ZONE_COLOURS = { congestion: '#ff6b5a', ulez: '#ffd60a', birmingham: '#ff9f0a', bristol: '#ff9f0a' };
+  let chargeLayers = [];
+  function zonePrice(z) {
+    if (z.warning) return '£60 fine if your car misses the standard';
+    if (z.id === 'congestion') return '£18 a day (£13.50 for electric cars on Auto Pay)';
+    return `${gbp(z.price({ fuel: state.fuel }))} a day, only if your car misses the standard`;
+  }
+  const zonePopup = (z) => `<div class="pp-title">${escapeHtml(z.name)}</div>
+    <div class="pp-prices"><span>Charge</span><span class="sel">${escapeHtml(zonePrice(z))}</span></div>
+    <div class="pp-addr">${escapeHtml(z.note({ fuel: state.fuel }))}</div>
+    <div class="pp-meta">Outline is approximate.</div>
+    <div class="pp-actions"><a class="pp-btn pp-dir" href="${z.url}" target="_blank" rel="noopener">Check or pay</a></div>`;
+  const tollPopup = (t) => `<div class="pp-title">${escapeHtml(t.name)}</div>
+    <div class="pp-prices"><span>Car</span><span class="sel">${t.about ? 'about ' : ''}${gbp(t.price)} each way</span></div>
+    <div class="pp-addr">${escapeHtml(t.note)}</div>
+    <div class="pp-actions"><a class="pp-btn pp-dir" href="${t.url}" target="_blank" rel="noopener">Check or pay</a></div>`;
+  function drawChargeZones() {
+    chargeLayers.forEach((l) => l.remove());
+    chargeLayers = [];
+    if (!map || !state.showCharges || !window.TripCharges) return;
+    for (const z of TripCharges.ZONES) {
+      const opts = { color: ZONE_COLOURS[z.id] || '#bf8cff', popup: () => zonePopup(z) };
+      chargeLayers.push(z.shape.polygon
+        ? map.addPolygon(z.shape.polygon, opts)
+        : map.addZoneCircle(z.shape.lat, z.shape.lon, z.shape.radius * METERS_PER_MILE, opts));
+    }
+    for (const t of TripCharges.TOLLS) {
+      chargeLayers.push(map.addMarker({
+        lat: t.at[0], lon: t.at[1], zIndex: 1200, title: t.name,
+        html: `<div class="toll-pin">£${t.price % 1 ? t.price.toFixed(2) : t.price}</div>`, popup: () => tollPopup(t),
+      }));
+    }
+  }
+  $('#showCharges').checked = state.showCharges;
+  $('#showCharges').addEventListener('change', (e) => { state.showCharges = e.target.checked; persist(); drawChargeZones(); });
   $('#map').addEventListener('click', (e) => { if (map) onMapClick(e); });
   const currentTheme = () => document.documentElement.getAttribute('data-theme') || 'dark';
 
@@ -823,6 +871,8 @@
       return;
     }
     $('.map-card').classList.toggle('google', map.kind === 'google');
+    chargeLayers = [];
+    drawChargeZones();
     let zoomedIn = null;
     map.onZoom(() => {
       const z = map.getZoom() >= 12;
@@ -1000,7 +1050,7 @@
       if (m) m.openPopup();
       else map.openPopupAt(s.lat, s.lon, popupHtml(s));
     }, 900);
-    if (window.innerWidth <= 960) $('.map-card').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (stacked()) $('.map-card').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   function highlight(label, s, cls = '', value, extra = '') {
@@ -1175,7 +1225,7 @@
       };
       if (map) redrawMap(true);
       renderStops(); renderPriceHint();
-      if (window.innerWidth <= 960) $('.map-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (stacked()) $('.map-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       nearMsg.textContent = err.message;
     } finally {
@@ -1212,7 +1262,7 @@
       if (map) redrawMap(true);
       renderStops(); renderPriceHint();
       render(true);
-      if (window.innerWidth <= 960) $('#resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#resultCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       showError(err.message);
     } finally {
@@ -1601,11 +1651,92 @@
     $$('.feedback-trigger').forEach((b) => b.addEventListener('click', openFeedback));
   }
 
+  // ---------------------------------------------------------------- price trends, outlook and news
+  let priceHistory = null, market = null;
+  const longDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const shortDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const signed = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmt(Math.abs(n), 1)}p`;
+  const outlookOf = () => (market?.outlook?.crude ? market.outlook : null);
+
+  segmented($('#trendFuel'), state.trendFuel, (v) => { state.trendFuel = v; renderTrend(); });
+
+  function renderTrend() {
+    const box = $('#trendChart'), pts = priceHistory?.points || [];
+    TripTrends.chart(box, { history: priceHistory, outlook: outlookOf(), fuel: state.trendFuel });
+    if (pts.length < 2) { $('#trendSub').textContent = ''; $('#trendNote').textContent = ''; return; }
+    const first = pts[0], last = pts[pts.length - 1];
+    const moves = ['E10', 'B7'].filter((g) => first[g] && last[g]).map((g) => {
+      const d = last[g] - first[g];
+      return `${g === 'E10' ? 'petrol' : 'diesel'} ${d < 0 ? 'down' : 'up'} ${fmt(Math.abs(d), 1)}p (${fmt(Math.abs(d / first[g]) * 100, 0)}%)`;
+    });
+    $('#trendSub').textContent = `Typical price per litre (the middle of ${fmt(last.n)} stations) since ${longDay(first.d)}: ${moves.join(', ')}.`;
+    const est = pts.some((p) => p.est);
+    $('#trendNote').innerHTML = `<span class="chart-key">
+        <span><i style="border-color:var(--green)"></i>Petrol (E10)</span><span><i style="border-color:var(--chart-diesel)"></i>Diesel (B7)</span>
+        ${est ? '<span><i class="est" style="border-color:var(--text-2)"></i>Estimated</span>' : ''}
+        ${outlookOf() ? '<span><i class="fc" style="border-color:var(--text-2)"></i>Outlook and likely range</span>' : ''}
+      </span>${est ? 'Estimated days fill gaps when prices weren\'t downloaded, assuming each station\'s price moved steadily up to its last change. ' : ''}A new point is added with each price download.`;
+  }
+
+  function renderOutlook() {
+    const el = $('#outlook'), o = outlookOf();
+    const upcoming = (market?.outlook?.upcoming || []).filter((e) => !o || e.date > o.until);
+    const later = upcoming.length ? `<ul class="ol-drivers">${upcoming.map((e) => `<li><span class="ic">📅</span><span><b>Coming up, ${longDay(e.date)}:</b> ${escapeHtml(e.title)}. <a href="${e.url}" target="_blank" rel="noopener">Details</a></span></li>`).join('')}</ul>` : '';
+    if (!o) {
+      el.innerHTML = `<p>${market ? 'Oil prices couldn\'t be fetched at the last price download, so there is no outlook right now.' : 'The outlook appears once the price downloader has fetched oil prices and news.'}</p>${later}`;
+      return;
+    }
+    const box = (g, name) => {
+      const x = o.grades[g];
+      if (!x) return '';
+      const dir = x.change > 0.75 ? 'up' : x.change < -0.75 ? 'down' : 'flat';
+      const head = dir === 'flat' ? 'About the same' : `${dir === 'up' ? '↑' : '↓'} ${fmt(Math.abs(x.change), 1)}p`;
+      return `<div class="ol-box ${dir}"><div class="lbl">${name} by ${shortDay(o.until)}</div><div class="big2">${head}</div>
+        <div class="rng">Likely ${fmt(x.low, 1)}–${fmt(x.high, 1)}p · now ${fmt(x.now, 1)}p${x.past != null ? ` · ${signed(x.past)} in the last 2 weeks` : ''}</div></div>`;
+    };
+    const icon = { crude: '🛢️', tax: '🏛️', news: '📰' };
+    el.innerHTML = `<div class="ol-row">${box('E10', 'Petrol')}${box('B7', 'Diesel')}</div>
+      <ul class="ol-drivers">${o.drivers.map((d) => `<li><span class="ic">${icon[d.kind] || '•'}</span><span>${escapeHtml(d.text)}${d.url ? ` <a href="${d.url}" target="_blank" rel="noopener">Details</a>` : ''}</span></li>`).join('')}</ul>
+      ${later}
+      <span class="ol-conf">Confidence: ${o.confidence}. A guide from oil prices, the pound and known tax changes, worked out with each price download${market?.inputs?.at ? ` (market data from ${ago(market.inputs.at)})` : ''}. It can't foresee sudden events.</span>`;
+  }
+
+  function renderNews() {
+    const list = market?.news || [];
+    $('#newsCard').classList.toggle('hidden', !list.length);
+    $('#newsList').innerHTML = list.slice(0, 10).map((n) => `<li><a href="${escapeHtml(n.link)}" target="_blank" rel="noopener">
+      <span class="n-title">${escapeHtml(n.title)}</span>
+      <span class="n-meta">${escapeHtml(n.source || '')} · ${shortDay(n.date)}</span>
+      ${n.tone ? `<span class="n-tone ${n.tone > 0 ? 'up' : 'down'}">${n.tone > 0 ? '↑ rising' : '↓ falling'}</span>` : ''}
+    </a></li>`).join('');
+  }
+
+  function renderCostFacts() {
+    const C = TripCharges;
+    const item = (name, value, note, url) => `<li><span class="cf-name">${escapeHtml(name)}</span><span class="cf-val">${escapeHtml(value)}</span>
+      <span class="cf-note">${escapeHtml(note)}${url ? ` <a href="${url}" target="_blank" rel="noopener">More</a>` : ''}</span></li>`;
+    $('#costFacts').innerHTML = `
+      <div class="cf-group"><h4>Tax in every litre</h4><ul class="cf-list">${C.FACTS.taxes.map((f) => item(f.name, f.value, f.note, f.url)).join('')}</ul>
+      <p>Prices checked December 2026. Zones and tolls show on the map with the Charges switch, and any on your route are added to the trip.</p></div>
+      <div class="cf-group"><h4>Charging zones</h4><ul class="cf-list">${C.ZONES.filter((z) => !z.warning).map((z) => item(z.name, z.id === 'congestion' ? '£18 a day' : `${gbp(z.price({}))} a day`, z.note({}), z.url)).join('')}
+        ${item('Scotland\'s low emission zones', '£60 fine', 'Glasgow, Edinburgh, Aberdeen and Dundee. No charge to pay, but cars that miss the standard (petrol before 2006, diesel before late 2015) are fined for driving in.', 'https://www.lowemissionzones.scot/')}</ul></div>
+      <div class="cf-group"><h4>Tolls for a car</h4><ul class="cf-list">${C.TOLLS.map((t) => item(t.name, `${t.about ? '~' : ''}${gbp(t.price)}`, t.note, t.url)).join('')}</ul></div>`;
+  }
+
+  async function loadTrends() {
+    const [h, m] = await Promise.allSettled([services.history(), services.market()]);
+    priceHistory = h.status === 'fulfilled' ? h.value : null;
+    market = m.status === 'fulfilled' ? m.value : null;
+    renderTrend(); renderOutlook(); renderNews();
+  }
+  renderCostFacts();
+
   // ---------------------------------------------------------------- start up
   initMap();
   loadPrices().then(renderSaved);
   renderSaved();
   loadShared();
+  loadTrends();
   if (state.fuel === 'electric' || state.nearFuel === 'electric') loadChargers();
   services.config()
     .then((c) => { vehicleLookup = Boolean(c.vehicleLookup); })

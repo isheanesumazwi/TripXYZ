@@ -80,6 +80,23 @@
         });
         return { bounds: toBounds(circle.getBounds()), remove: () => circle.setMap(null) };
       },
+      // An outlined area, [[lat, lon], ...], with an optional popup on tap.
+      addPolygon(points, { color = '#ffd60a', popup } = {}) {
+        const poly = new google.maps.Polygon({
+          map, paths: points.map(([lat, lng]) => ({ lat, lng })), clickable: Boolean(popup),
+          strokeColor: color, strokeOpacity: 0.85, strokeWeight: 1.5, fillColor: color, fillOpacity: 0.08, zIndex: 1,
+        });
+        if (popup) poly.addListener('click', (e) => { info.setContent(popup()); info.setPosition(e.latLng); info.open({ map }); });
+        return { remove: () => poly.setMap(null) };
+      },
+      addZoneCircle(lat, lon, radius, { color = '#ffd60a', popup } = {}) {
+        const c = new Circle({
+          map, center: { lat, lng: lon }, radius, clickable: Boolean(popup),
+          strokeColor: color, strokeOpacity: 0.85, strokeWeight: 1.5, fillColor: color, fillOpacity: 0.08, zIndex: 1,
+        });
+        if (popup) c.addListener('click', (e) => { info.setContent(popup()); info.setPosition(e.latLng); info.open({ map }); });
+        return { remove: () => c.setMap(null) };
+      },
       addMarker({ lat, lon, html, zIndex = 0, title, popup }) {
         const content = document.createElement('div');
         content.className = 'gm-pin';
@@ -101,7 +118,7 @@
   // ---------------------------------------------------------------- Leaflet
   function createLeafletMap(el) {
     delete el._leaflet_id;
-    const map = L.map(el, { zoomControl: true }).setView([UK.lat, UK.lon], UK.zoom);
+    const map = L.map(el, { zoomControl: true, zoomSnap: 0.25 }).setView([UK.lat, UK.lon], UK.zoom);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, className: 'dark-tiles', attribution: '© OpenStreetMap',
     }).addTo(map);
@@ -128,6 +145,16 @@
           radius, color: GREEN, weight: 1.5, opacity: 0.7, fillColor: '#004225', fillOpacity: 0.18, interactive: false,
         }).addTo(map);
         return { bounds: toBounds(circle.getBounds()), remove: () => circle.remove() };
+      },
+      addPolygon(points, { color = '#ffd60a', popup } = {}) {
+        const poly = L.polygon(points, { color, weight: 1.5, opacity: 0.85, fillOpacity: 0.08, interactive: Boolean(popup) }).addTo(map);
+        if (popup) poly.bindPopup(popup, popupOptions);
+        return { remove: () => poly.remove() };
+      },
+      addZoneCircle(lat, lon, radius, { color = '#ffd60a', popup } = {}) {
+        const c = L.circle([lat, lon], { radius, color, weight: 1.5, opacity: 0.85, fillOpacity: 0.08, interactive: Boolean(popup) }).addTo(map);
+        if (popup) c.bindPopup(popup, popupOptions);
+        return { remove: () => c.remove() };
       },
       addMarker({ lat, lon, html, zIndex = 0, title, popup, size = 0 }) {
         const icon = size

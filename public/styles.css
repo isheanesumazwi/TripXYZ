@@ -84,19 +84,22 @@ button, input { font: inherit; color: inherit; }
   background: var(--nav-bg);
   border-bottom: 1px solid var(--sep);
 }
-.nav-inner { max-width: 1180px; margin: 0 auto; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; }
+.nav-inner { margin: 0 auto; padding: 14px clamp(16px, 2.2vw, 40px); display: flex; align-items: center; justify-content: space-between; }
 .brand { font-weight: 600; font-size: 17px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
 .brand-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px var(--brg), 0 0 14px rgba(76,175,125,0.5); }
 .nav-sub { color: var(--text-2); font-size: 13px; }
 
 /* ---------- Layout ---------- */
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
+.wrap { margin: 0 auto; padding: 0 clamp(16px, 2.2vw, 40px) 48px; }
 .hero { padding: 56px 0 36px; animation: rise 0.8s var(--ease) both; }
 .hero h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.04; letter-spacing: -0.035em; margin: 0 0 14px; font-weight: 700; }
 .accent { background: linear-gradient(90deg, var(--green), var(--accent-soft)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .hero p { color: var(--text-2); font-size: 19px; margin: 0; max-width: 560px; line-height: 1.45; }
 
-.grid { display: grid; grid-template-columns: 420px 1fr; gap: 24px; align-items: start; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
+.side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; min-width: 0; }
+.side > * { min-width: 0; }
+.stage { min-width: 0; }
 .card {
   background: var(--card);
   border: 1px solid var(--sep);
@@ -106,9 +109,7 @@ button, input { font: inherit; color: inherit; }
   animation: rise 0.8s var(--ease) both;
 }
 .form { padding: 8px 22px 22px; }
-.results { display: grid; gap: 24px; }
-.results .card:nth-child(1) { animation-delay: 0.08s; }
-.results .card:nth-child(2) { animation-delay: 0.16s; }
+.stage .card { animation-delay: 0.08s; }
 
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 
@@ -288,7 +289,7 @@ button, input { font: inherit; color: inherit; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Map ---------- */
-.map-card { overflow: hidden; height: 420px; padding: 0; position: relative; }
+.map-card { overflow: hidden; height: clamp(320px, 56vh, 720px); padding: 0; position: relative; }
 #map { width: 100%; height: 100%; background: #0a0a0a; }
 .leaflet-container { font-family: inherit; }
 .dark-tiles { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.4); }
@@ -571,8 +572,7 @@ html.theme-switching * { transition: background-color 0.35s, border-color 0.35s,
 
 /* ---------- Responsive ---------- */
 @media (max-width: 960px) {
-  .grid { grid-template-columns: 1fr; }
-  .results { position: static; }
+
   .tiles { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 480px) {
@@ -581,7 +581,7 @@ html.theme-switching * { transition: background-color 0.35s, border-color 0.35s,
   .hero p { font-size: 17px; }
   .nav-sub { display: none; }
   .form { padding: 4px 16px 18px; }
-  .map-card { height: 440px; }
+
   .leaflet-popup-content { margin: 12px 14px; min-width: 0; font-size: 12.5px; }
   .pp-title { font-size: 14px; }
   .pp-prices { margin: 8px 0; gap: 2px 10px; }
@@ -719,3 +719,133 @@ html.theme-switching * { transition: background-color 0.35s, border-color 0.35s,
 @media (max-width: 380px) {
   .tank { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------- 1.4: layout that fills the screen
+   Landscape screens wide enough for two columns: the form and results on the left, and the
+   map beside them from the top of the page, as tall as the window, staying in view while
+   the left column scrolls. Portrait and narrow screens stack, with the map after the form. */
+@media (min-width: 1000px) and (min-aspect-ratio: 1/1) {
+  .grid { grid-template-columns: clamp(400px, 33vw, 600px) minmax(0, 1fr); padding-top: 24px; }
+  .stage { align-self: stretch; }
+  .map-card { position: sticky; top: 76px; height: calc(100vh - 100px); height: calc(100dvh - 100px); min-height: 460px; max-height: none; }
+  .hero { padding: 8px 0 0; }
+  .hero h1 { font-size: clamp(36px, 3.3vw, 60px); }
+  .hero p { font-size: clamp(15px, 1.15vw, 18px); }
+  .segmented.mode { margin-top: 20px; }
+  /* The left column is narrower than the old results column, so stack the station cards. */
+  .highlights, .highlights.three { grid-template-columns: 1fr; }
+}
+@media (min-width: 1500px) and (min-aspect-ratio: 1/1) {
+  .highlights, .highlights.three { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+}
+/* Very wide screens: give the map more room but keep the form a comfortable width. */
+@media (min-width: 2000px) and (min-aspect-ratio: 1/1) {
+  .grid { grid-template-columns: 620px minmax(0, 1fr); }
+}
+/* Stacked: the map comes straight after the form, before the results. */
+@media not all and (min-width: 1000px) and (min-aspect-ratio: 1/1) {
+  .side { display: contents; }
+  .hero { order: 1; padding-bottom: 0; }
+  #tripForm, #nearForm { order: 2; }
+  .stage { order: 3; }
+  .result-card { order: 4; }
+  .saved-card { order: 5; }
+  .stops-card { order: 6; }
+}
+/* Short landscape phones: the map would be tiny at window height, so use a fixed size. */
+@media (max-height: 560px) and (min-aspect-ratio: 1/1) {
+  .map-card { position: relative; top: auto; height: 420px; min-height: 0; }
+}
+
+/* ---------------------------------------------------------------- 1.4: trends, outlook, news, costs */
+.trends { display: grid; gap: 24px; margin-top: 24px; grid-template-columns: 1fr; }
+@media (min-width: 900px) { .trends { grid-template-columns: repeat(2, minmax(0, 1fr)); } .chart-card { grid-column: 1 / -1; } }
+@media (min-width: 1400px) { .trends { grid-template-columns: repeat(3, minmax(0, 1fr)); } .chart-card { grid-column: 1 / span 2; grid-row: span 2; } }
+.trends .card { padding: 22px 24px; }
+.trends h3 { margin: 0; font-size: 19px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trend-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.trend-head .segmented.mini { width: 220px; }
+.tag.beta { background: var(--fill-2); color: var(--text-2); font-weight: 600; }
+
+.chart { position: relative; margin-top: 14px; height: clamp(240px, 34vh, 420px); }
+.chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.chart .grid-line { stroke: var(--sep); stroke-width: 1; }
+.chart .axis { fill: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .series { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.chart .series.est { stroke-dasharray: 1 5; }
+.chart .petrol { stroke: var(--green); }
+.chart .diesel { stroke: #5aa9e6; }
+:root[data-theme="light"] .chart .diesel { stroke: #1f6fb2; }
+.chart .band.petrol { fill: var(--green); stroke: none; opacity: 0.14; }
+.chart .band.diesel { fill: #5aa9e6; stroke: none; opacity: 0.14; }
+.chart .fc { stroke-dasharray: 6 5; stroke-width: 2; }
+.chart .today { stroke: var(--text-3); stroke-dasharray: 3 4; }
+.chart .dot { stroke: var(--card-solid); stroke-width: 2; }
+.chart .dot.petrol { fill: var(--green); }
+.chart .dot.diesel { fill: #5aa9e6; }
+.chart .label { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.chart .label.petrol { fill: var(--green); }
+.chart .label.diesel { fill: #5aa9e6; }
+:root[data-theme="light"] .chart .label.diesel, :root[data-theme="light"] .chart .dot.diesel { fill: #1f6fb2; }
+.chart .hover-line { stroke: var(--text-2); stroke-width: 1; }
+.chart-tip { position: absolute; pointer-events: none; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--sep); box-shadow: var(--shadow); font-size: 12.5px; line-height: 1.45; white-space: nowrap; transform: translate(-50%, 0); z-index: 2; }
+.chart-tip b { font-variant-numeric: tabular-nums; }
+.chart-tip .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.chart-key { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+.chart-key i { display: inline-block; width: 18px; height: 0; border-top: 2.4px solid; vertical-align: middle; margin-right: 6px; }
+.chart-key i.est { border-top-style: dotted; }
+.chart-key i.fc { border-top-style: dashed; }
+
+.outlook-card p, .costs-card p { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.ol-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.ol-box { padding: 12px 14px; border-radius: 14px; background: var(--fill); }
+.ol-box .lbl { font-size: 12px; color: var(--text-2); }
+.ol-box .big2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.ol-box .rng { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.ol-box.up .big2 { color: #ff9f0a; }
+.ol-box.down .big2 { color: var(--green); }
+:root[data-theme="light"] .ol-box.up .big2 { color: #b25c00; }
+.ol-drivers { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.ol-drivers li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; }
+.ol-drivers .ic { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--fill); font-size: 12px; }
+.ol-drivers a { color: var(--green); font-weight: 600; }
+.ol-conf { display: inline-block; margin-top: 10px; font-size: 12px; color: var(--text-3); }
+
+.news { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 2px; max-height: 420px; overflow-y: auto; scrollbar-width: thin; }
+.news li a { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 9px 8px; border-radius: 10px; color: var(--text); text-decoration: none; }
+.news li a:hover { background: var(--fill); }
+.news .n-title { font-size: 13.5px; font-weight: 500; line-height: 1.35; }
+.news .n-meta { grid-column: 1; font-size: 11.5px; color: var(--text-3); }
+.news .n-tone { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: var(--fill); color: var(--text-2); }
+.news .n-tone.up { color: #ff9f0a; }
+.news .n-tone.down { color: var(--green); }
+.news .none { color: var(--text-2); font-size: 13.5px; padding: 8px; }
+
+.costs-card h4 { margin: 16px 0 6px; font-size: 13px; color: var(--text-2); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.cf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.cf-list li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--sep); font-size: 13.5px; }
+.cf-list li:first-child { border-top: 0; }
+.cf-list .cf-name { font-weight: 600; }
+.cf-list .cf-val { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.cf-list .cf-note { grid-column: 1 / -1; font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.cf-list a { color: var(--green); font-weight: 600; }
+
+/* Charge zones and tolls on the map */
+.toll-pin { min-width: 26px; height: 22px; padding: 0 6px; border-radius: 11px; display: grid; place-items: center; font-size: 11px; font-weight: 800; color: #1a1a1a; background: #ffd60a; border: 2px solid var(--pin-bg); box-shadow: 0 2px 8px rgba(0,0,0,0.45); white-space: nowrap; transform: translate(-50%, -50%); position: absolute; }
+.map-overlay { display: flex; gap: 8px; }
+@media (max-width: 560px) {
+  .trend-head { flex-direction: column; }
+  .trend-head .segmented.mini { width: 100%; }
+  .ol-row { grid-template-columns: 1fr; }
+}
+:root { --chart-diesel: #5aa9e6; }
+:root[data-theme="light"] { --chart-diesel: #1f6fb2; }
+
+/* Trends: the chart fills its card, and the cost list runs the full width in columns. */
+.chart-card { display: flex; flex-direction: column; }
+.chart-card .chart { flex: 1; min-height: clamp(240px, 34vh, 420px); }
+.costs-card { grid-column: 1 / -1; }
+#costFacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 32px; }
+.cf-group h4 { margin-top: 16px; }
+/* Scrolled-to cards clear the sticky top bar. */
+.card, .hero { scroll-margin-top: 84px; }

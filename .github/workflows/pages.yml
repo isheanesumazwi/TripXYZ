@@ -32,6 +32,9 @@ jobs:
         run: |
           if git fetch --quiet --depth=1 origin prices; then
             git show FETCH_HEAD:stations.json > public/data/stations.json
+            # Price history and the price outlook, when the Mac has published them.
+            git show FETCH_HEAD:history.json > public/data/history.json 2>/dev/null || git checkout -- public/data/history.json
+            git show FETCH_HEAD:market.json > public/data/market.json 2>/dev/null || rm -f public/data/market.json
           else
             echo "::warning::No prices branch found. Publishing the committed price snapshot."
           fi
@@ -57,7 +60,7 @@ jobs:
         run: node scripts/update-chargers.js public/data/chargers.json
 
       - name: Version the page's own files so browsers never mix old and new copies
-        run: sed -i -E "s#(src|href)=\"(app\.js|geo\.js|map\.js|config\.js|styles\.css)\"#\1=\"\2?v=${GITHUB_SHA::7}\"#g" public/index.html
+        run: sed -i -E "s#(src|href)=\"(app\.js|geo\.js|map\.js|config\.js|charges\.js|trends\.js|styles\.css)\"#\1=\"\2?v=${GITHUB_SHA::7}\"#g" public/index.html
 
       - uses: actions/configure-pages@v5
 
